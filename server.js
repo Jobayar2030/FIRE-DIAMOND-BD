@@ -25,6 +25,11 @@ const EPS_STORE_ID = (process.env.EPS_STORE_ID || '').trim();
 const EPS_HASH_KEY = (process.env.EPS_HASH_KEY || '').trim();
 const EPS_SANDBOX = String(process.env.EPS_SANDBOX || '').trim() === '1';
 const EPS_API_BASE = (process.env.EPS_API_BASE_URL || (EPS_SANDBOX ? 'https://sandboxpgapi.eps.com.bd' : 'https://pgapi.eps.com.bd')).trim().replace(/\/$/, '');
+// ===== KS Pay (নিজের gateway) =====
+// API key + webhook secret শুধু Render Environment-এ; কোডে/লগে/admin-এ মান কখনো নয়।
+const KSPAY_BASE_URL = (process.env.KSPAY_BASE_URL || 'https://ks-pay.onrender.com').trim().replace(/\/$/, '');
+const KSPAY_API_KEY = (process.env.KSPAY_API_KEY || '').trim();
+const KSPAY_WEBHOOK_SECRET = (process.env.KSPAY_WEBHOOK_SECRET || '').trim();
 const SITE_URL = (process.env.SITE_URL || 'https://fire-diamond-bd.onrender.com').trim().replace(/\/$/, ''); // Fire Diamond: আসল ডোমেইন হলে SITE_URL env বদলান
 const AM_MIN = 10;
 const AM_MAX = 100000;
@@ -1220,14 +1225,15 @@ function fftSyncStatusView() {
 // UddoktaPay ড্যাশবোর্ডে ঠিক হয়। Manual মাধ্যম নিজের আলাদা
 // গেটওয়ে কার্ড পায়: কাস্টমার TrxID দেয়, অ্যাডমিন যাচাই করে Approve করে।
 // প্রতিটি মাধ্যমের আসল লোগো ছবি repo-তেই থাকে (bkash.png, nagad.png, rocket.png, upay.png)।
-const METHOD_LABELS = { bkash: 'bKash Live Payment', nagad: 'Nagad Personal', rocket: 'Rocket Personal', upay: 'Upay Personal', eps: 'EPS Live Payment' };
-const METHOD_LOGOS = { bkash: '/bkash.png', nagad: '/nagad.png', rocket: '/rocket.png', upay: '/upay.png', eps: '' };
+const METHOD_LABELS = { bkash: 'bKash Live Payment', nagad: 'Nagad Personal', rocket: 'Rocket Personal', upay: 'Upay Personal', eps: 'EPS Live Payment', kspay: 'KS Pay' };
+const METHOD_LOGOS = { bkash: '/bkash.png', nagad: '/nagad.png', rocket: '/rocket.png', upay: '/upay.png', eps: '', kspay: '' };
 const DEFAULT_PAYMENT_METHODS = [
   { id: 'bkash', name: 'bKash', label: 'bKash Personal', type: 'sms', enabled: true, details: '01537545002', instructions: 'bKash অ্যাপ থেকে Send Money করুন, তারপর TrxID দিন', logo: '/bkash.png' },
   { id: 'nagad', name: 'Nagad', label: 'Nagad Personal', type: 'sms', enabled: true, details: '', instructions: 'Nagad অ্যাপ থেকে Send Money করুন, তারপর TrxID দিন', logo: '/nagad.png' },
   { id: 'rocket', name: 'Rocket', label: 'Rocket Personal', type: 'sms', enabled: true, details: '', instructions: 'Rocket অ্যাপ থেকে Send Money করুন, তারপর TrxID দিন', logo: '/rocket.png' },
   { id: 'upay', name: 'Upay', label: 'Upay Personal', type: 'sms', enabled: true, details: '', instructions: 'Upay অ্যাপ থেকে Send Money করুন, তারপর TrxID দিন', logo: '/upay.png' },
   { id: 'eps', name: 'EPS', label: 'EPS Live Payment', type: 'eps', enabled: true, details: '', instructions: 'EPS-এর পেজে কার্ড/মোবাইল ব্যাংকিং দিয়ে পেমেন্ট করুন', logo: '' },
+  { id: 'kspay', name: 'KS Pay', label: 'KS Pay', type: 'kspay', enabled: true, details: '', instructions: 'KS Pay-এর পেজে bKash/Nagad/Rocket/Upay দিয়ে পেমেন্ট করুন', logo: '' },
 ];
 const MAX_PAYMENT_METHODS = 20;
 function getPaymentMethods() {
@@ -1243,6 +1249,10 @@ function getPaymentMethods() {
   if (!list.some(function (m) { return m.id === 'eps' || m.type === 'eps'; })) {
     list.push(Object.assign({}, DEFAULT_PAYMENT_METHODS.filter(function (m) { return m.id === 'eps'; })[0]));
   }
+  // পুরনো সেভ করা তালিকায় KS Pay না থাকলেও কার্ড থাকবে (admin থেকে বন্ধ করা যাবে)
+  if (!list.some(function (m) { return m.id === 'kspay' || m.type === 'kspay'; })) {
+    list.push(Object.assign({}, DEFAULT_PAYMENT_METHODS.filter(function (m) { return m.id === 'kspay'; })[0]));
+  }
   return list;
 }
 function slugMethodId(name, taken) {
@@ -1255,8 +1265,8 @@ function cleanPaymentMethod(m) {
   if (!m || typeof m !== 'object') throw new Error('পেমেন্ট মাধ্যমের তথ্য ঠিক নেই');
   const name = String(m.name || '').trim().slice(0, 60);
   if (!name) throw new Error('মাধ্যমের নাম দিন');
-  const type = m.type === 'sms' ? 'sms' : m.type === 'eps' ? 'eps' : m.type === 'uddoktapay' ? 'uddoktapay' : m.type === 'manual' ? 'manual' : null;
-  if (!type) throw new Error('ধরন ঠিক নেই (sms / eps / uddoktapay / manual)');
+  const type = m.type === 'sms' ? 'sms' : m.type === 'eps' ? 'eps' : m.type === 'kspay' ? 'kspay' : m.type === 'uddoktapay' ? 'uddoktapay' : m.type === 'manual' ? 'manual' : null;
+  if (!type) throw new Error('ধরন ঠিক নেই (sms / eps / kspay / uddoktapay / manual)');
   const id = String(m.id || '').trim().toLowerCase();
   if (id && !/^[a-z0-9][a-z0-9-]{0,39}$/.test(id)) throw new Error('আইডি ঠিক নেই');
   const logo = String(m.logo || '').trim();
@@ -1280,6 +1290,7 @@ function withMethodDisplay(m) {
   out.label = out.label || METHOD_LABELS[out.id] || out.name;
   out.logo = out.logo || METHOD_LOGOS[out.id] || '';
   if (out.type === 'eps' || out.id === 'eps') { out.type = 'eps'; out.configured = epsConfigured(); out.sandbox = EPS_SANDBOX; }
+  if (out.type === 'kspay' || out.id === 'kspay') { out.type = 'kspay'; out.configured = ksPayConfigured(); out.webhook_configured = !!KSPAY_WEBHOOK_SECRET; }
   return out;
 }
 function sanitizePaymentMethods(list) {
@@ -1432,6 +1443,82 @@ function applyEpsPayment(rec, v) {
   saveUsersLocal(); saveUsersRemote();
   rec.status = 'COMPLETED'; rec.transaction_id = epsTx; savePayments();
   return { ok: true, balance: u.balance };
+}
+
+// ===== KS Pay: create, verify, webhook, credit =====
+// KSPAY_API_KEY না থাকলে KS Pay কার্ড দেখানো হয় না — আগের SMS gateway fallback চলবে।
+function ksPayConfigured() { return !!KSPAY_API_KEY; }
+function ksPayMethod() {
+  return getPaymentMethods().filter(function (m) { return (m.id === 'kspay' || m.type === 'kspay') && m.enabled; })[0] || null;
+}
+async function ksPayFetch(method, apiPath, payload) {
+  let r;
+  try {
+    r = await fetch(KSPAY_BASE_URL + apiPath, {
+      method: method,
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'Authorization': 'Bearer ' + KSPAY_API_KEY },
+      body: payload ? JSON.stringify(payload) : undefined,
+      signal: AbortSignal.timeout(30000)
+    });
+  } catch (e) {
+    console.log('[KS Pay] fetch-error ' + apiPath + ': ' + ((e && e.message) || e));
+    throw e;
+  }
+  let txt = '';
+  try { txt = await r.text(); } catch (e) { txt = ''; }
+  let j = null;
+  try { j = txt ? JSON.parse(txt) : null; } catch (e) { j = null; }
+  if (!r.ok || !j || typeof j !== 'object') {
+    console.log('[KS Pay] HTTP ' + r.status + ' ' + apiPath + ': ' + String(txt || '').replace(/\s+/g, ' ').slice(0, 300));
+    throw new Error('kspay_failed_' + r.status);
+  }
+  return j;
+}
+function newKsPayRef(purpose, orderId) {
+  const base = purpose === 'order' && orderId ? ('FIRE-' + orderId) : 'FIRE-AM';
+  for (let i = 0; i < 50; i++) {
+    const ref = base + '-' + Date.now().toString(36).toUpperCase() + '-' + crypto.randomBytes(3).toString('hex').toUpperCase();
+    if (!payments.some(function (x) { return x.ks_order_ref === ref; })) return ref;
+  }
+  return base + '-' + Date.now() + '-' + Math.floor(Math.random() * 100000);
+}
+// Completed KS Pay পেমেন্ট প্রয়োগ — Add Money ওয়ালেট ক্রেডিট, Instant Pay অর্ডার PROCESSING। Idempotent।
+function applyKsPayPayment(rec, v) {
+  if (!rec) return { ok: false };
+  if (rec.status === 'COMPLETED') return { ok: true, already: true };
+  const amt = Number(v && v.amount);
+  if (!Number.isFinite(amt) || Math.round(amt * 100) !== Math.round(Number(rec.amount) * 100)) {
+    console.log('[KS Pay] amount mismatch for ' + rec.invoice_id);
+    return { ok: false, error: 'amount_mismatch' };
+  }
+  const tx = String((v && (v.trx_id || v.transaction_id)) || '');
+  if (tx && payments.some(function (x) { return x !== rec && x.status === 'COMPLETED' && String(x.transaction_id || '') === tx; })) {
+    rec.status = 'COMPLETED'; rec.transaction_id = tx; savePayments();
+    return { ok: true, already: true };
+  }
+  if (rec.purpose === 'order') {
+    const o = markOrderPaid({ invoice_id: rec.invoice_id, amount: amt, transaction_id: tx,
+      metadata: { order_id: rec.order_id || '', purpose: 'order', sub: rec.sub || '', email: rec.email || '' } }, null, false);
+    if (!o || (o.status !== 'PROCESSING' && o.status !== 'COMPLETED')) return { ok: false, error: 'order_not_paid' };
+    rec.status = 'COMPLETED'; rec.transaction_id = tx;
+    rec.sender_number = String((v && v.sender_number) || rec.sender_number || '');
+    rec.ks_method = String((v && v.payment_method) || '');
+    savePayments();
+    return { ok: true, order: o };
+  }
+  const u = findUserBySub(rec.sub) || findUserByEmail(rec.email);
+  if (!u) return { ok: false, error: 'user_not_found' };
+  u.balance = Math.round((userBalance(u) + Number(rec.amount)) * 100) / 100;
+  saveUsersLocal(); saveUsersRemote();
+  rec.status = 'COMPLETED'; rec.transaction_id = tx;
+  rec.sender_number = String((v && v.sender_number) || rec.sender_number || '');
+  rec.ks_method = String((v && v.payment_method) || '');
+  savePayments();
+  return { ok: true, balance: u.balance };
+}
+function ksPayStatusOk(v) {
+  const st = String((v && (v.payment_status || v.status)) || '').trim().toLowerCase();
+  return st === 'completed' || st === 'success' || st === 'successful' || st === 'paid';
 }
 
 // ===== SMS অটো পেমেন্ট: নম্বর, SMS পার্সিং, ম্যাচিং, ক্রেডিট =====
@@ -2433,9 +2520,12 @@ async function handleApi(req, res, pathname) {
     }
 
     if (req.method === 'GET' && pathname === '/api/payment-methods') {
-      const list = getPaymentMethods().filter(function (m) { return m.enabled; }).map(function (m) {
+      const list = getPaymentMethods().filter(function (m) { return m.enabled; })
+        // KS Pay key সেট না থাকলে কার্ড নয় — SMS gateway fallback-ই চলবে
+        .filter(function (m) { return !(m.type === 'kspay' || m.id === 'kspay') || ksPayConfigured(); })
+        .map(function (m) {
         const d = withMethodDisplay(m);
-        return { id: d.id, name: d.name, label: d.label, logo: d.logo, type: d.type, details: d.type === 'eps' ? '' : (d.details || ''), number: d.type === 'sms' ? methodNumber(d) : '', sms_ready: d.type === 'sms' && !!methodNumber(d), configured: d.type === 'eps' ? epsConfigured() : undefined, instructions: d.instructions || '' };
+        return { id: d.id, name: d.name, label: d.label, logo: d.logo, type: d.type, details: (d.type === 'eps' || d.type === 'kspay') ? '' : (d.details || ''), number: d.type === 'sms' ? methodNumber(d) : '', sms_ready: d.type === 'sms' && !!methodNumber(d), configured: d.type === 'eps' ? epsConfigured() : d.type === 'kspay' ? ksPayConfigured() : undefined, instructions: d.instructions || '' };
       });
       return sendJson(res, 200, { methods: list });
     }
@@ -2553,7 +2643,7 @@ async function handleApi(req, res, pathname) {
       }
       // Instant Pay (নিজস্ব SMS): অর্ডার AWAITING_PAYMENT থাকে, কাস্টমার Send Money করে
       // TrxID দিলে ফোনের SMS মিললেই অর্ডার PROCESSING হবে।
-      if (smsMethodsReady().length || epsMethod()) {
+      if (smsMethodsReady().length || epsMethod() || (ksPayMethod() && ksPayConfigured())) {
         order.status = 'AWAITING_PAYMENT';
         orders.unshift(order);
         if (orders.length > 1000) orders.length = 1000;
@@ -2561,6 +2651,8 @@ async function handleApi(req, res, pathname) {
         const gwMethods = smsMethodsReady().map(function (m) { const d = withMethodDisplay(m); return { id: d.id, name: d.name, label: d.label, logo: d.logo, type: 'sms', number: methodNumber(d), sms_ready: true, instructions: d.instructions || '' }; });
         const em = epsMethod();
         if (em) { const d = withMethodDisplay(em); gwMethods.push({ id: 'eps', name: 'EPS', label: d.label, logo: '', type: 'eps', number: '', sms_ready: false, configured: epsConfigured(), instructions: d.instructions || '' }); }
+        const km = ksPayMethod();
+        if (km && ksPayConfigured()) { const d = withMethodDisplay(km); gwMethods.push({ id: 'kspay', name: 'KS Pay', label: d.label, logo: '', type: 'kspay', number: '', sms_ready: false, configured: true, instructions: d.instructions || '' }); }
         return sendJson(res, 200, { ok: true, order: publicOrder(order, false), sms_pay: true, gateway_pay: true, amount: price, methods: gwMethods });
       }
       // Instant Pay: আগে checkout তৈরি, সফল হলেই অর্ডার সেভ (ব্যর্থ হলে অর্ডার থাকবে না)
@@ -2654,6 +2746,106 @@ async function handleApi(req, res, pathname) {
         rec.status = 'FAILED'; savePayments();
         return sendJson(res, 502, { error: 'EPS পেমেন্ট শুরু করা যায়নি, একটু পরে আবার চেষ্টা করুন' });
       }
+    }
+
+    // ===== KS Pay শুরু (Add Money / Instant Pay) =====
+    if (req.method === 'POST' && pathname === '/api/kspay/create') {
+      const sess = readUserSession(req);
+      if (!sess) return sendJson(res, 401, { error: 'লগইন করুন' });
+      if (!ksPayMethod()) return sendJson(res, 503, { error: 'KS Pay এখন বন্ধ আছে' });
+      if (!ksPayConfigured()) return sendJson(res, 503, { error: 'KS Pay এখনও চালু হয়নি — আপাতত Nagad/Rocket/bKash দিয়ে পেমেন্ট করুন।', kspay_not_configured: true });
+      const body = await readJson(req, 4096);
+      const purpose = body.purpose === 'order' ? 'order' : 'add_money';
+      let amount = Math.round(Number(body.amount));
+      let orderId = '', customerPhone = '';
+      if (purpose === 'order') {
+        orderId = String(body.order_id || '').trim();
+        const o = orders.filter(function (x) { return x.id === orderId && x.sub === sess.sub; })[0];
+        if (!o) return sendJson(res, 404, { error: 'অর্ডার পাওয়া যায়নি' });
+        if (o.status !== 'AWAITING_PAYMENT') return sendJson(res, 400, { error: 'এই অর্ডারের পেমেন্ট আর বাকি নেই' });
+        amount = Math.round(Number(o.price) || 0);
+        const pf = (o.fields || []).filter(function (f) { return /phone|whatsapp|mobile|নম্বর/i.test(String(f.id || '') + ' ' + String(f.label || '')) && f.value; })[0];
+        if (pf) customerPhone = normPhone(pf.value) || '';
+      } else if (!Number.isFinite(amount) || amount < AM_MIN || amount > AM_MAX) {
+        return sendJson(res, 400, { error: 'অ্যামাউন্ট ' + AM_MIN + ' থেকে ' + AM_MAX + ' ৳-এর মধ্যে হতে হবে' });
+      }
+      if (!amount || amount <= 0) return sendJson(res, 400, { error: 'অ্যামাউন্ট ঠিক নেই' });
+      const ref = newKsPayRef(purpose, orderId);
+      let ch;
+      try {
+        ch = await ksPayFetch('POST', '/api/v1/payments/create', {
+          amount: amount,
+          order_id: ref,
+          customer_name: sess.name || 'Customer',
+          customer_phone: customerPhone,
+          customer_email: sess.email || '',
+          redirect_url: SITE_URL + (purpose === 'order' ? '/?order_pending=1#my-orders' : '/?pending=1#bfdbfe-money'),
+          cancel_url: SITE_URL + (purpose === 'order' ? '/?order_cancelled=1#my-orders' : '/?cancelled=1#bfdbfe-money'),
+          webhook_url: SITE_URL + '/api/kspay-webhook'
+        });
+      } catch (e) {
+        return sendJson(res, 502, { error: 'KS Pay পেমেন্ট শুরু করা যায়নি, একটু পরে আবার চেষ্টা করুন' });
+      }
+      const paymentId = String((ch && ch.payment_id) || '');
+      const paymentUrl = String((ch && ch.payment_url) || '');
+      if (!paymentId || !paymentUrl) {
+        console.log('[KS Pay] create bad-shape: ' + String((ch && (ch.message || ch.error || ch.status)) || 'no payment_url').slice(0, 200));
+        return sendJson(res, 502, { error: 'KS Pay পেমেন্ট শুরু করা যায়নি, একটু পরে আবার চেষ্টা করুন' });
+      }
+      const rec = { invoice_id: paymentId, transaction_id: '', amount: amount, method: 'KS Pay', method_id: 'kspay',
+        source: 'kspay', sender_number: '', status: 'PENDING', date: Date.now(),
+        purpose: purpose, order_id: orderId, ks_order_ref: ref, customer_phone: customerPhone,
+        sub: sess.sub, email: sess.email || '', name: sess.name || '' };
+      payments.unshift(rec);
+      if (payments.length > 1000) payments.length = 1000;
+      savePayments();
+      if (purpose === 'order') {
+        const o = orders.filter(function (x) { return x.id === orderId; })[0];
+        if (o && !o.invoice_id) { o.invoice_id = paymentId; o.updated_at = Date.now(); saveOrders(); }
+      }
+      return sendJson(res, 200, { ok: true, payment_url: paymentUrl, payment_id: paymentId });
+    }
+
+    // KS Pay verify polling fallback (webhook মিস হলে)
+    if (req.method === 'GET' && pathname === '/api/kspay/status') {
+      const sess = readUserSession(req);
+      if (!sess) return sendJson(res, 401, { error: 'লগইন করুন' });
+      let pid = '';
+      try { pid = new URL(req.url, 'http://x').searchParams.get('payment_id') || ''; } catch (e) {}
+      const rec = payments.filter(function (x) { return x.source === 'kspay' && x.invoice_id === String(pid) && x.sub === sess.sub; })[0];
+      if (!rec) return sendJson(res, 404, { error: 'পেমেন্ট পাওয়া যায়নি' });
+      if (rec.status === 'PENDING' && ksPayConfigured()) {
+        try {
+          const v = await ksPayFetch('GET', '/api/v1/payments/' + encodeURIComponent(rec.invoice_id), null);
+          if (ksPayStatusOk(v)) applyKsPayPayment(rec, v);
+        } catch (e) {}
+      }
+      const u2 = findUserBySub(sess.sub);
+      let orderStatus = '';
+      if (rec.order_id) { const o = orders.filter(function (x) { return x.id === rec.order_id; })[0]; if (o) orderStatus = o.status; }
+      return sendJson(res, 200, { ok: true, payment: publicPayment(rec), balance: userBalance(u2), order_status: orderStatus });
+    }
+
+    // KS Pay webhook — HMAC-SHA256 signature (raw body) verify করেই ক্রেডিট, idempotent
+    if (req.method === 'POST' && pathname === '/api/kspay-webhook') {
+      let raw = '';
+      try { raw = await readBody(req, 64 * 1024); } catch (e) { return sendJson(res, 400, { error: 'bad body' }); }
+      if (!KSPAY_WEBHOOK_SECRET) return sendJson(res, 503, { error: 'webhook not configured' });
+      const sig = String(req.headers['x-kspay-signature'] || '').trim().replace(/^sha256=/i, '');
+      const expect = crypto.createHmac('sha256', KSPAY_WEBHOOK_SECRET).update(raw, 'utf8').digest('hex');
+      if (!sig || !safeEq(sig.toLowerCase(), expect)) return sendJson(res, 401, { error: 'invalid signature' });
+      let body = null;
+      try { body = JSON.parse(raw || '{}'); } catch (e) { return sendJson(res, 400, { error: 'bad json' }); }
+      const pid = String((body && body.payment_id) || '');
+      const ref = String((body && body.order_id) || '');
+      const rec = payments.filter(function (x) {
+        return x.source === 'kspay' && ((pid && x.invoice_id === pid) || (ref && x.ks_order_ref === ref));
+      })[0];
+      if (!rec) return sendJson(res, 404, { error: 'payment not found' });
+      if (!ksPayStatusOk(body)) return sendJson(res, 200, { ok: true, ignored: true });
+      const r = applyKsPayPayment(rec, body);
+      if (!r.ok) return sendJson(res, 400, { error: r.error || 'apply failed' });
+      return sendJson(res, 200, { ok: true, already: !!r.already });
     }
 
     // ===== নিজস্ব SMS অটো পেমেন্ট: কাস্টমারের TrxID claim =====
@@ -2947,7 +3139,7 @@ async function handleApi(req, res, pathname) {
     }
 
     if (req.method === 'GET' && pathname === '/api/admin/payment-methods') {
-      return sendJson(res, 200, { methods: getPaymentMethods().map(withMethodDisplay), eps_configured: epsConfigured(), eps_sandbox: EPS_SANDBOX });
+      return sendJson(res, 200, { methods: getPaymentMethods().map(withMethodDisplay), eps_configured: epsConfigured(), eps_sandbox: EPS_SANDBOX, kspay_configured: ksPayConfigured(), kspay_webhook_configured: !!KSPAY_WEBHOOK_SECRET, kspay_base_url: KSPAY_BASE_URL });
     }
 
     if (req.method === 'POST' && pathname === '/api/admin/payment-methods') {
@@ -2968,13 +3160,14 @@ async function handleApi(req, res, pathname) {
       } else if (action === 'delete') {
         const id = String(body.id || '');
         if (id === 'eps') return sendJson(res, 400, { error: 'EPS মুছা যাবে না — দরকার না হলে বন্ধ করে রাখুন' });
+        if (id === 'kspay') return sendJson(res, 400, { error: 'KS Pay মুছা যাবে না — দরকার না হলে বন্ধ করে রাখুন' });
         if (!list.some(function (x) { return x.id === id; })) return sendJson(res, 400, { error: 'মাধ্যম পাওয়া যায়নি' });
         list = list.filter(function (x) { return x.id !== id; });
       } else {
         return sendJson(res, 400, { error: 'ভুল কাজ' });
       }
       await commit(Object.assign({}, config, { paymentMethods: list }), 'Update payment methods', [], []);
-      return sendJson(res, 200, { methods: list.map(withMethodDisplay), eps_configured: epsConfigured(), eps_sandbox: EPS_SANDBOX });
+      return sendJson(res, 200, { methods: list.map(withMethodDisplay), eps_configured: epsConfigured(), eps_sandbox: EPS_SANDBOX, kspay_configured: ksPayConfigured(), kspay_webhook_configured: !!KSPAY_WEBHOOK_SECRET, kspay_base_url: KSPAY_BASE_URL });
     }
 
     if (req.method === 'POST' && pathname === '/api/admin/payments/approve') {
@@ -3487,5 +3680,6 @@ server.listen(PORT, '0.0.0.0', () => {
   if (!FIRE_SMS_KEY) console.log('⚠️  SMS অটো পেমেন্টের key সেট করা নেই — Render Environment-এ FIRE_SMS_KEY যোগ করুন');
   if (!UDDOKTAPAY_API_KEY) console.log('⚠️  UddoktaPay পেমেন্ট সেট করা নেই — UDDOKTAPAY_API_KEY যোগ করুন');
   console.log(epsConfigured() ? ('EPS Live Payment: configured' + (EPS_SANDBOX ? ' (sandbox)' : '')) : '⚠️  EPS Live Payment এখনও চালু হয়নি — EPS_USERNAME/EPS_PASSWORD/EPS_MERCHANT_ID/EPS_STORE_ID/EPS_HASH_KEY যোগ করুন');
+  console.log(ksPayConfigured() ? ('KS Pay: configured (' + KSPAY_BASE_URL + ')' + (KSPAY_WEBHOOK_SECRET ? '' : ' — ⚠️ KSPAY_WEBHOOK_SECRET নেই, webhook চলবে না')) : '⚠️  KS Pay এখনও চালু হয়নি — KSPAY_API_KEY ও KSPAY_WEBHOOK_SECRET যোগ করুন (SMS gateway fallback চলছে)');
   console.log(USE_GH ? 'Storage: GitHub (' + (GH_REPO || '?') + ' @ ' + GH_BRANCH + ')' : 'Storage: লোকাল (FFX-G সেট করা নেই)');
 });
