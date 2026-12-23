@@ -807,7 +807,7 @@ function openOrderDetail(o,root){
 }
 
 // পেমেন্ট মাধ্যমের ব্র্যান্ড লোগো (ইনলাইন ব্যাজ — bKash গোলাপি, Nagad কমলা, Rocket বেগুনি, Upay নীল)
-var BRAND_LOGO={bkash:{mark:'bK',bg:'#e2136e'},nagad:{mark:'N',bg:'#1ebbf6'},rocket:{mark:'R',bg:'#8c3494'},upay:{mark:'U',bg:'#0d65a3'},usdt:{mark:'T',bg:'#009dff'}};
+var BRAND_LOGO={bkash:{mark:'bK',bg:'#e2136e'},nagad:{mark:'N',bg:'#1ebbf6'},rocket:{mark:'R',bg:'#8c3494'},upay:{mark:'U',bg:'#0d65a3'},eps:{mark:'EPS',bg:'#009444'},usdt:{mark:'T',bg:'#009dff'}};
 var BRAND_FALLBACK=['#009dff','#0ea5e9','#055696','#0088ff','#dc2626','#3abded','#db2777','#086fb2'];
 function brandLogo(m){
   var key=String((m&&(m.id||m.name))||'').toLowerCase(), found=null;
@@ -826,7 +826,7 @@ async function renderPayMethods(root){
   var box=document.createElement('div');root.appendChild(box);
   box.innerHTML='<div class="sc"><div class="sc-h"><span class="sc-ic">'+icon('pen')+'</span><div class="sc-t">Payment Methods<small>Add Money-র মাধ্যমগুলো</small></div></div><div class="pm-wrap">লোড হচ্ছে…</div></div>';
   var wrap=box.querySelector('.pm-wrap');
-  var editing=null, cur=[];
+  var editing=null, cur=[], epsConfigured=false, epsSandbox=false;
   function q(s){ return wrap.querySelector(s); }
   function fillForm(m){
     q('#pmName').value=m?m.name:'';
@@ -840,7 +840,7 @@ async function renderPayMethods(root){
   async function load(){
     try{
       var d=await api('/api/admin/payment-methods');
-      cur=d.methods||[];
+      cur=d.methods||[]; epsConfigured=!!d.eps_configured; epsSandbox=!!d.eps_sandbox;
       draw();
     }catch(e){ wrap.innerHTML='<p class="u-empty">লোড করা যায়নি: '+esc(e.message)+'</p>'; }
   }
@@ -848,7 +848,7 @@ async function renderPayMethods(root){
     var formHtml='<div class="pm-form">'
       +'<input class="inp" id="pmName" placeholder="নাম (যেমন: Nagad)" maxlength="60">'
       +'<input class="inp" id="pmLabel" placeholder="Label — কার্ডে যা দেখাবে (যেমন: Nagad Personal)" maxlength="80">'
-       +'<select class="inp" id="pmType"><option value="sms">SMS অটো পেমেন্ট (নিজের নম্বর)</option><option value="manual">Manual</option><option value="uddoktapay">UddoktaPay</option></select>'
+       +'<select class="inp" id="pmType"><option value="sms">SMS অটো পেমেন্ট (নিজের নম্বর)</option><option value="eps">EPS Live Payment</option><option value="manual">Manual</option><option value="uddoktapay">UddoktaPay</option></select>'
       +'<input class="inp" id="pmDetails" placeholder="পেমেন্ট নম্বর — কাস্টমার এই নম্বরে Send Money করবে (01XXXXXXXXX)" maxlength="500">'
       +'<textarea class="ta" id="pmInstr" placeholder="Instructions — কাস্টমারকে কী করতে হবে" maxlength="1000"></textarea>'
       +'<label class="pm-chk"><input type="checkbox" id="pmEnabled" checked> চালু আছে</label>'
@@ -856,13 +856,14 @@ async function renderPayMethods(root){
       +'</div>';
     var rows=cur.map(function(m){
       return '<div class="u-row">'+logoBadge(m)
-        +'<span class="u-inf"><b>'+esc(m.label||m.name)+'</b><small>'+(m.type==='manual'?'Manual':m.type==='sms'?'SMS অটো':'UddoktaPay')+' · '+(m.enabled?'চালু':'বন্ধ')+'</small>'
+        +'<span class="u-inf"><b>'+esc(m.label||m.name)+'</b><small>'+(m.type==='manual'?'Manual':m.type==='sms'?'SMS অটো':m.type==='eps'?('EPS Live · '+(epsConfigured?('configured ✅'+(epsSandbox?' (sandbox)':'')):'এখনও চালু হয়নি ⚠️')):'UddoktaPay')+' · '+(m.enabled?'চালু':'বন্ধ')+'</small>'
         +(m.details?'<small>'+esc(m.details)+'</small>':'')+(m.instructions?'<small>'+esc(m.instructions)+'</small>':'')+'</span>'
         +'<span class="pm-btns"><button type="button" class="pm-tgl '+(m.enabled?'on':'')+'" data-tgl="'+esc(m.id)+'" title="চালু/বন্ধ করুন">'+(m.enabled?'চালু':'বন্ধ')+'</button>'
         +'<button type="button" class="ib" data-edt="'+esc(m.id)+'" title="Edit">'+icon('pen')+'</button>'
-        +'<button type="button" class="ib" data-del="'+esc(m.id)+'" title="Delete">'+icon('trash')+'</button></span></div>';
+        +(m.id==='eps'?'':'<button type="button" class="ib" data-del="'+esc(m.id)+'" title="Delete">'+icon('trash')+'</button>')+'</span></div>';
     }).join('');
     wrap.innerHTML=formHtml+(cur.length?rows:'<p class="u-empty">কোনো মাধ্যম নেই।</p>')
+      +'<p class="u-note">'+(epsConfigured?'✅ EPS configured আছে'+(epsSandbox?' (sandbox mode)':'')+' — EPS Live Payment চালু করা যাবে।':'⚠️ EPS এখনও চালু হয়নি — EPS merchant approval-এর পর Render Environment-এ EPS_USERNAME, EPS_PASSWORD, EPS_MERCHANT_ID, EPS_STORE_ID, EPS_HASH_KEY বসালে চালু হবে (মান এখানে দেখানো হয় না)।')+'</p>'
       +'<p class="u-note">SMS অটো মাধ্যমের নম্বর এখান থেকে বদলানো যায় — কাস্টমার ওই নম্বরে Send Money করে TrxID দিলে আপনার ফোনের SMS মিললেই টাকা অটো যোগ/অর্ডার চালু হবে। নম্বর ফাঁকা থাকলে ওই মাধ্যম কাস্টমারকে দেখানো হবে না। Manual মাধ্যমের পেমেন্ট অ্যাডমিন যাচাই করে Approve করলে ব্যালেন্স যোগ হয়।</p>';
     fillForm(editing?cur.filter(function(x){return x.id===editing;})[0]:null);
     q('#pmSave').onclick=async function(){

@@ -15,6 +15,16 @@ const UDDOKTAPAY_BASE_URL = (process.env.UDDOKTAPAY_BASE_URL || '').trim().repla
 // ফোনের SMS forwarder app এই key দিয়ে সার্ভারে money-received SMS পাঠায়।
 // Key শুধু Render Environment-এ (FIRE_SMS_KEY) — কোডে/লগে কখনো নয়, একই key app-এ বসাতে হয়।
 const FIRE_SMS_KEY = (process.env.FIRE_SMS_KEY || '').trim();
+// ===== EPS (Easy Payment System) Live Payment =====
+// Merchant approval-এর পর EPS-এর দেওয়া মানগুলো শুধু Render Environment-এ বসাতে হয়;
+// কোডে/লগে/admin-এ কোনো secret মান কখনো দেখানো হয় না।
+const EPS_USERNAME = (process.env.EPS_USERNAME || '').trim();
+const EPS_PASSWORD = (process.env.EPS_PASSWORD || '').trim();
+const EPS_MERCHANT_ID = (process.env.EPS_MERCHANT_ID || '').trim();
+const EPS_STORE_ID = (process.env.EPS_STORE_ID || '').trim();
+const EPS_HASH_KEY = (process.env.EPS_HASH_KEY || '').trim();
+const EPS_SANDBOX = String(process.env.EPS_SANDBOX || '').trim() === '1';
+const EPS_API_BASE = (process.env.EPS_API_BASE_URL || (EPS_SANDBOX ? 'https://sandboxpgapi.eps.com.bd' : 'https://pgapi.eps.com.bd')).trim().replace(/\/$/, '');
 const SITE_URL = (process.env.SITE_URL || 'https://fire-diamond-bd.onrender.com').trim().replace(/\/$/, ''); // Fire Diamond: আসল ডোমেইন হলে SITE_URL env বদলান
 const AM_MIN = 10;
 const AM_MAX = 100000;
@@ -372,6 +382,7 @@ function publicPayment(p) {
     invoice_id: p.invoice_id || '', transaction_id: p.transaction_id || '',
     amount: p.amount || 0, method: p.method || '', method_id: p.method_id || '',
     source: p.source || 'uddoktapay', sender_number: p.sender_number || '',
+    purpose: p.purpose || '', order_id: p.order_id || '',
     status: p.status || 'PENDING', date: p.date || 0,
     name: p.name || '', email: p.email || ''
   };
@@ -1209,18 +1220,30 @@ function fftSyncStatusView() {
 // UddoktaPay ড্যাশবোর্ডে ঠিক হয়। Manual মাধ্যম নিজের আলাদা
 // গেটওয়ে কার্ড পায়: কাস্টমার TrxID দেয়, অ্যাডমিন যাচাই করে Approve করে।
 // প্রতিটি মাধ্যমের আসল লোগো ছবি repo-তেই থাকে (bkash.png, nagad.png, rocket.png, upay.png)।
-const METHOD_LABELS = { bkash: 'bKash Personal', nagad: 'Nagad Personal', rocket: 'Rocket Personal', upay: 'Upay Personal' };
-const METHOD_LOGOS = { bkash: '/bkash.png', nagad: '/nagad.png', rocket: '/rocket.png', upay: '/upay.png' };
+const METHOD_LABELS = { bkash: 'bKash Live Payment', nagad: 'Nagad Personal', rocket: 'Rocket Personal', upay: 'Upay Personal', eps: 'EPS Live Payment' };
+const METHOD_LOGOS = { bkash: '/bkash.png', nagad: '/nagad.png', rocket: '/rocket.png', upay: '/upay.png', eps: '' };
 const DEFAULT_PAYMENT_METHODS = [
-  { id: 'bkash', name: 'bKash', label: 'bKash Personal', type: 'sms', enabled: true, details: '', instructions: 'bKash অ্যাপ থেকে Send Money করুন, তারপর TrxID দিন', logo: '/bkash.png' },
+  { id: 'bkash', name: 'bKash', label: 'bKash Personal', type: 'sms', enabled: true, details: '01537545002', instructions: 'bKash অ্যাপ থেকে Send Money করুন, তারপর TrxID দিন', logo: '/bkash.png' },
   { id: 'nagad', name: 'Nagad', label: 'Nagad Personal', type: 'sms', enabled: true, details: '', instructions: 'Nagad অ্যাপ থেকে Send Money করুন, তারপর TrxID দিন', logo: '/nagad.png' },
   { id: 'rocket', name: 'Rocket', label: 'Rocket Personal', type: 'sms', enabled: true, details: '', instructions: 'Rocket অ্যাপ থেকে Send Money করুন, তারপর TrxID দিন', logo: '/rocket.png' },
   { id: 'upay', name: 'Upay', label: 'Upay Personal', type: 'sms', enabled: true, details: '', instructions: 'Upay অ্যাপ থেকে Send Money করুন, তারপর TrxID দিন', logo: '/upay.png' },
+  { id: 'eps', name: 'EPS', label: 'EPS Live Payment', type: 'eps', enabled: true, details: '', instructions: 'EPS-এর পেজে কার্ড/মোবাইল ব্যাংকিং দিয়ে পেমেন্ট করুন', logo: '' },
 ];
 const MAX_PAYMENT_METHODS = 20;
 function getPaymentMethods() {
-  if (Array.isArray(config.paymentMethods)) return config.paymentMethods;
-  return DEFAULT_PAYMENT_METHODS.map(function (m) { return Object.assign({}, m); });
+  const list = Array.isArray(config.paymentMethods)
+    ? config.paymentMethods.map(function (m) { return Object.assign({}, m); })
+    : DEFAULT_PAYMENT_METHODS.map(function (m) { return Object.assign({}, m); });
+  // পুরনো সেভ করা তালিকায় EPS না থাকলেও EPS কার্ড থাকবে (admin থেকে বন্ধ করা যাবে)
+  list.forEach(function (m) {
+    // Default bKash receiving number (owner-authorised, public on site):
+    // redeploy/restart-এ admin config মুছে গেলেও নম্বর থাকবে; admin-এ বসানো নম্বরই জিতবে।
+    if (m.id === 'bkash' && m.type === 'sms' && !String(m.details || '').trim()) m.details = '01537545002';
+  });
+  if (!list.some(function (m) { return m.id === 'eps' || m.type === 'eps'; })) {
+    list.push(Object.assign({}, DEFAULT_PAYMENT_METHODS.filter(function (m) { return m.id === 'eps'; })[0]));
+  }
+  return list;
 }
 function slugMethodId(name, taken) {
   let base = String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'method';
@@ -1232,8 +1255,8 @@ function cleanPaymentMethod(m) {
   if (!m || typeof m !== 'object') throw new Error('পেমেন্ট মাধ্যমের তথ্য ঠিক নেই');
   const name = String(m.name || '').trim().slice(0, 60);
   if (!name) throw new Error('মাধ্যমের নাম দিন');
-  const type = m.type === 'sms' ? 'sms' : m.type === 'uddoktapay' ? 'uddoktapay' : m.type === 'manual' ? 'manual' : null;
-  if (!type) throw new Error('ধরন ঠিক নেই (sms / uddoktapay / manual)');
+  const type = m.type === 'sms' ? 'sms' : m.type === 'eps' ? 'eps' : m.type === 'uddoktapay' ? 'uddoktapay' : m.type === 'manual' ? 'manual' : null;
+  if (!type) throw new Error('ধরন ঠিক নেই (sms / eps / uddoktapay / manual)');
   const id = String(m.id || '').trim().toLowerCase();
   if (id && !/^[a-z0-9][a-z0-9-]{0,39}$/.test(id)) throw new Error('আইডি ঠিক নেই');
   const logo = String(m.logo || '').trim();
@@ -1252,8 +1275,11 @@ function cleanPaymentMethod(m) {
 // ডিসপ্লে লেবেল/লোগো যোগ করে (পুরনো সেভ করা তালিকাতেও নতুন লেবেল/লোগো দেখায়)
 function withMethodDisplay(m) {
   const out = Object.assign({}, m);
+  // Gateway কার্ডের নাম screenshot-এর মতো নির্দিষ্ট (bKash SMS হলেও কার্ডে Live Payment)
+  if (METHOD_LABELS[out.id] && (out.id === 'eps' || !out.label || out.label === 'bKash Personal')) out.label = METHOD_LABELS[out.id];
   out.label = out.label || METHOD_LABELS[out.id] || out.name;
   out.logo = out.logo || METHOD_LOGOS[out.id] || '';
+  if (out.type === 'eps' || out.id === 'eps') { out.type = 'eps'; out.configured = epsConfigured(); out.sandbox = EPS_SANDBOX; }
   return out;
 }
 function sanitizePaymentMethods(list) {
@@ -1271,6 +1297,141 @@ function sanitizePaymentMethods(list) {
     } catch (e) {}
   });
   return out;
+}
+
+
+// ===== EPS Live Payment: token, initialize, verify, credit =====
+// EPS merchant account চালু না থাকলে (env ফাঁকা) কোনো fake success নয় —
+// কার্ড দেখাবে, কিন্তু পেমেন্ট চাপলে পরিষ্কার বাংলা বার্তা আসবে।
+function epsConfigured() {
+  return !!(EPS_USERNAME && EPS_PASSWORD && EPS_MERCHANT_ID && EPS_STORE_ID && EPS_HASH_KEY);
+}
+function epsMethod() {
+  return getPaymentMethods().filter(function (m) { return (m.id === 'eps' || m.type === 'eps') && m.enabled; })[0] || null;
+}
+function epsHash(value) {
+  return crypto.createHmac('sha512', Buffer.from(EPS_HASH_KEY, 'utf8')).update(String(value), 'utf8').digest('base64');
+}
+async function epsFetch(method, apiPath, payload, headers) {
+  let r;
+  try {
+    r = await fetch(EPS_API_BASE + apiPath, {
+      method: method,
+      headers: Object.assign({ 'Content-Type': 'application/json', 'Accept': 'application/json' }, headers || {}),
+      body: payload ? JSON.stringify(payload) : undefined,
+      signal: AbortSignal.timeout(30000)
+    });
+  } catch (e) {
+    console.log('[EPS] fetch-error ' + apiPath + ': ' + ((e && e.message) || e));
+    throw e;
+  }
+  let txt = '';
+  try { txt = await r.text(); } catch (e) { txt = ''; }
+  let j = null;
+  try { j = txt ? JSON.parse(txt) : null; } catch (e) { j = null; }
+  if (!r.ok || !j || typeof j !== 'object') {
+    console.log('[EPS] HTTP ' + r.status + ' ' + apiPath + ': ' + String(txt || '').replace(/\s+/g, ' ').slice(0, 300));
+    throw new Error('eps_failed_' + r.status);
+  }
+  return j;
+}
+async function epsGetToken() {
+  const j = await epsFetch('POST', '/v1/Auth/GetToken',
+    { userName: EPS_USERNAME, password: EPS_PASSWORD },
+    { 'x-hash': epsHash(EPS_USERNAME) });
+  const token = j.token || j.Token || j.accessToken || '';
+  if (!token) throw new Error('eps_no_token');
+  return token;
+}
+function newEpsMerchantTxnId() {
+  for (let i = 0; i < 50; i++) {
+    const id = String(Date.now()) + String(Math.floor(100 + Math.random() * 900));
+    if (!payments.some(function (x) { return x.invoice_id === id; }) &&
+        !orders.some(function (x) { return x.invoice_id === id; })) return id;
+  }
+  return String(Date.now()) + String(Math.floor(1000 + Math.random() * 9000));
+}
+async function epsInitialize(rec, sess, req, productName) {
+  const token = await epsGetToken();
+  const mtid = rec.invoice_id;
+  const payload = {
+    merchantId: EPS_MERCHANT_ID,
+    storeId: EPS_STORE_ID,
+    CustomerOrderId: rec.purpose === 'order' && rec.order_id ? rec.order_id : ('AM-' + mtid),
+    merchantTransactionId: mtid,
+    transactionTypeId: 1,
+    financialEntityId: 0,
+    transitionStatusId: 0,
+    totalAmount: Number(rec.amount),
+    ipAddress: clientIp(req),
+    version: '1',
+    successUrl: SITE_URL + '/eps/success?mtid=' + encodeURIComponent(mtid),
+    failUrl: SITE_URL + '/eps/fail?mtid=' + encodeURIComponent(mtid),
+    cancelUrl: SITE_URL + '/eps/cancel?mtid=' + encodeURIComponent(mtid),
+    customerName: (sess && sess.name) || rec.name || 'Customer',
+    customerEmail: (sess && sess.email) || rec.email || '',
+    CustomerAddress: 'Dhaka',
+    CustomerAddress2: '',
+    CustomerCity: 'Dhaka',
+    CustomerState: 'Dhaka',
+    CustomerPostcode: '1200',
+    CustomerCountry: 'BD',
+    CustomerPhone: rec.customer_phone || '',
+    ShipmentName: '', ShipmentAddress: '', ShipmentAddress2: '', ShipmentCity: '',
+    ShipmentState: '', ShipmentPostcode: '', ShipmentCountry: '',
+    ValueA: rec.purpose || '', ValueB: rec.order_id || '', ValueC: '', ValueD: '',
+    ShippingMethod: 'NO',
+    NoOfItem: '1',
+    ProductName: productName || 'FIRE DIAMOND BD',
+    ProductProfile: 'general',
+    ProductCategory: 'Game Top Up',
+    ProductList: [{ ProductName: productName || 'FIRE DIAMOND BD', NoOfItem: '1', ProductProfile: 'general', ProductCategory: 'Game Top Up', ProductPrice: String(rec.amount) }]
+  };
+  const j = await epsFetch('POST', '/v1/EPSEngine/InitializeEPS', payload,
+    { 'x-hash': epsHash(mtid), 'Authorization': 'Bearer ' + token });
+  const url = j.RedirectURL || j.redirectURL || j.RedirectUrl || j.paymentUrl || j.PaymentUrl || '';
+  if (!url || typeof url !== 'string') {
+    console.log('[EPS] initialize bad-shape: ' + String(j.ErrorMessage || j.errorMessage || j.ErrorCode || 'no RedirectURL').slice(0, 200));
+    throw new Error('eps_no_redirect');
+  }
+  return url;
+}
+async function epsVerify(mtid) {
+  const token = await epsGetToken();
+  return epsFetch('GET', '/v1/EPSEngine/CheckMerchantTransactionStatus?merchantTransactionId=' + encodeURIComponent(mtid), null,
+    { 'x-hash': epsHash(mtid), 'Authorization': 'Bearer ' + token });
+}
+function epsStatusOk(v) {
+  const st = String((v && (v.Status || v.status || v.TransactionStatus || v.transactionStatus)) || '').trim().toLowerCase();
+  return st === 'success' || st === 'successful' || st === 'completed' || st === 'paid';
+}
+// Verify হওয়া EPS পেমেন্ট প্রয়োগ — Add Money ওয়ালেট ক্রেডিট, Instant Pay অর্ডার PROCESSING। Idempotent।
+function applyEpsPayment(rec, v) {
+  if (!rec) return { ok: false };
+  if (rec.status === 'COMPLETED') return { ok: true, already: true };
+  const amt = Number(v && (v.TotalAmount != null ? v.TotalAmount : v.totalAmount != null ? v.totalAmount : v.amount));
+  if (!Number.isFinite(amt) || Math.round(amt * 100) !== Math.round(Number(rec.amount) * 100)) {
+    console.log('[EPS] amount mismatch for ' + rec.invoice_id);
+    return { ok: false, error: 'amount_mismatch' };
+  }
+  const epsTx = String((v && (v.EpsTransactionId || v.EPSTransactionId || v.epsTransactionId || v.TransactionId)) || '');
+  if (epsTx && payments.some(function (x) { return x !== rec && x.status === 'COMPLETED' && String(x.transaction_id || '') === epsTx; })) {
+    rec.status = 'COMPLETED'; rec.transaction_id = epsTx; savePayments();
+    return { ok: true, already: true };
+  }
+  if (rec.purpose === 'order') {
+    const o = markOrderPaid({ invoice_id: rec.invoice_id, amount: amt, transaction_id: epsTx,
+      metadata: { order_id: rec.order_id || '', purpose: 'order', sub: rec.sub || '', email: rec.email || '' } }, null, false);
+    if (!o || (o.status !== 'PROCESSING' && o.status !== 'COMPLETED')) return { ok: false, error: 'order_not_paid' };
+    rec.status = 'COMPLETED'; rec.transaction_id = epsTx; savePayments();
+    return { ok: true, order: o };
+  }
+  const u = findUserBySub(rec.sub) || findUserByEmail(rec.email);
+  if (!u) return { ok: false, error: 'user_not_found' };
+  u.balance = Math.round((userBalance(u) + Number(rec.amount)) * 100) / 100;
+  saveUsersLocal(); saveUsersRemote();
+  rec.status = 'COMPLETED'; rec.transaction_id = epsTx; savePayments();
+  return { ok: true, balance: u.balance };
 }
 
 // ===== SMS অটো পেমেন্ট: নম্বর, SMS পার্সিং, ম্যাচিং, ক্রেডিট =====
@@ -2274,7 +2435,7 @@ async function handleApi(req, res, pathname) {
     if (req.method === 'GET' && pathname === '/api/payment-methods') {
       const list = getPaymentMethods().filter(function (m) { return m.enabled; }).map(function (m) {
         const d = withMethodDisplay(m);
-        return { id: d.id, name: d.name, label: d.label, logo: d.logo, type: d.type, details: d.details || '', number: d.type === 'sms' ? methodNumber(d) : '', sms_ready: d.type === 'sms' && !!methodNumber(d), instructions: d.instructions || '' };
+        return { id: d.id, name: d.name, label: d.label, logo: d.logo, type: d.type, details: d.type === 'eps' ? '' : (d.details || ''), number: d.type === 'sms' ? methodNumber(d) : '', sms_ready: d.type === 'sms' && !!methodNumber(d), configured: d.type === 'eps' ? epsConfigured() : undefined, instructions: d.instructions || '' };
       });
       return sendJson(res, 200, { methods: list });
     }
@@ -2392,13 +2553,15 @@ async function handleApi(req, res, pathname) {
       }
       // Instant Pay (নিজস্ব SMS): অর্ডার AWAITING_PAYMENT থাকে, কাস্টমার Send Money করে
       // TrxID দিলে ফোনের SMS মিললেই অর্ডার PROCESSING হবে।
-      if (smsMethodsReady().length) {
+      if (smsMethodsReady().length || epsMethod()) {
         order.status = 'AWAITING_PAYMENT';
         orders.unshift(order);
         if (orders.length > 1000) orders.length = 1000;
         saveOrders();
-        return sendJson(res, 200, { ok: true, order: publicOrder(order, false), sms_pay: true, amount: price,
-          methods: smsMethodsReady().map(function (m) { const d = withMethodDisplay(m); return { id: d.id, name: d.name, label: d.label, logo: d.logo, number: methodNumber(d), instructions: d.instructions || '' }; }) });
+        const gwMethods = smsMethodsReady().map(function (m) { const d = withMethodDisplay(m); return { id: d.id, name: d.name, label: d.label, logo: d.logo, type: 'sms', number: methodNumber(d), sms_ready: true, instructions: d.instructions || '' }; });
+        const em = epsMethod();
+        if (em) { const d = withMethodDisplay(em); gwMethods.push({ id: 'eps', name: 'EPS', label: d.label, logo: '', type: 'eps', number: '', sms_ready: false, configured: epsConfigured(), instructions: d.instructions || '' }); }
+        return sendJson(res, 200, { ok: true, order: publicOrder(order, false), sms_pay: true, gateway_pay: true, amount: price, methods: gwMethods });
       }
       // Instant Pay: আগে checkout তৈরি, সফল হলেই অর্ডার সেভ (ব্যর্থ হলে অর্ডার থাকবে না)
       if (!UDDOKTAPAY_API_KEY) return sendJson(res, 503, { error: 'পেমেন্ট নম্বর এখনও সেট করা হয়নি। অ্যাডমিন প্যানেল থেকে bKash/Nagad নম্বর বসান।' });
@@ -2447,6 +2610,51 @@ async function handleApi(req, res, pathname) {
       return sendJson(res, 200, { orders: done });
     }
 
+
+
+    // ===== EPS Live Payment শুরু (Add Money / Instant Pay) =====
+    if (req.method === 'POST' && pathname === '/api/eps/create') {
+      const sess = readUserSession(req);
+      if (!sess) return sendJson(res, 401, { error: 'লগইন করুন' });
+      if (!epsMethod()) return sendJson(res, 503, { error: 'EPS Live Payment এখন বন্ধ আছে' });
+      if (!epsConfigured()) return sendJson(res, 503, { error: 'EPS এখনও চালু হয়নি — EPS merchant account চালু হলে এই মাধ্যম দিয়ে পেমেন্ট করা যাবে। আপাতত Nagad/Rocket/bKash দিয়ে পেমেন্ট করুন।', eps_not_configured: true });
+      const body = await readJson(req, 4096);
+      const purpose = body.purpose === 'order' ? 'order' : 'add_money';
+      let amount = Math.round(Number(body.amount));
+      let orderId = '', productName = 'FIRE DIAMOND BD Add Money', customerPhone = '';
+      if (purpose === 'order') {
+        orderId = String(body.order_id || '').trim();
+        const o = orders.filter(function (x) { return x.id === orderId && x.sub === sess.sub; })[0];
+        if (!o) return sendJson(res, 404, { error: 'অর্ডার পাওয়া যায়নি' });
+        if (o.status !== 'AWAITING_PAYMENT') return sendJson(res, 400, { error: 'এই অর্ডারের পেমেন্ট আর বাকি নেই' });
+        amount = Math.round(Number(o.price) || 0);
+        productName = (o.product || 'FIRE DIAMOND BD') + ' ' + (o.package || '');
+        const pf = (o.fields || []).filter(function (f) { return /phone|whatsapp|mobile|নম্বর/i.test(String(f.id || '') + ' ' + String(f.label || '')) && f.value; })[0];
+        if (pf) customerPhone = normPhone(pf.value) || '';
+      } else if (!Number.isFinite(amount) || amount < AM_MIN || amount > AM_MAX) {
+        return sendJson(res, 400, { error: 'অ্যামাউন্ট ' + AM_MIN + ' থেকে ' + AM_MAX + ' ৳-এর মধ্যে হতে হবে' });
+      }
+      if (!amount || amount <= 0) return sendJson(res, 400, { error: 'অ্যামাউন্ট ঠিক নেই' });
+      const mtid = newEpsMerchantTxnId();
+      const rec = { invoice_id: mtid, transaction_id: '', amount: amount, method: 'EPS', method_id: 'eps',
+        source: 'eps', sender_number: '', status: 'PENDING', date: Date.now(),
+        purpose: purpose, order_id: orderId, customer_phone: customerPhone,
+        sub: sess.sub, email: sess.email || '', name: sess.name || '' };
+      payments.unshift(rec);
+      if (payments.length > 1000) payments.length = 1000;
+      savePayments();
+      if (purpose === 'order') {
+        const o = orders.filter(function (x) { return x.id === orderId; })[0];
+        if (o && !o.invoice_id) { o.invoice_id = mtid; o.updated_at = Date.now(); saveOrders(); }
+      }
+      try {
+        const url = await epsInitialize(rec, sess, req, productName);
+        return sendJson(res, 200, { ok: true, payment_url: url, merchant_transaction_id: mtid });
+      } catch (e) {
+        rec.status = 'FAILED'; savePayments();
+        return sendJson(res, 502, { error: 'EPS পেমেন্ট শুরু করা যায়নি, একটু পরে আবার চেষ্টা করুন' });
+      }
+    }
 
     // ===== নিজস্ব SMS অটো পেমেন্ট: কাস্টমারের TrxID claim =====
     if (req.method === 'POST' && pathname === '/api/sms-payment/claim') {
@@ -2739,7 +2947,7 @@ async function handleApi(req, res, pathname) {
     }
 
     if (req.method === 'GET' && pathname === '/api/admin/payment-methods') {
-      return sendJson(res, 200, { methods: getPaymentMethods().map(withMethodDisplay) });
+      return sendJson(res, 200, { methods: getPaymentMethods().map(withMethodDisplay), eps_configured: epsConfigured(), eps_sandbox: EPS_SANDBOX });
     }
 
     if (req.method === 'POST' && pathname === '/api/admin/payment-methods') {
@@ -2759,13 +2967,14 @@ async function handleApi(req, res, pathname) {
         list[list.indexOf(cur)] = cleanPaymentMethod(Object.assign({}, cur, patch, { id: cur.id }));
       } else if (action === 'delete') {
         const id = String(body.id || '');
+        if (id === 'eps') return sendJson(res, 400, { error: 'EPS মুছা যাবে না — দরকার না হলে বন্ধ করে রাখুন' });
         if (!list.some(function (x) { return x.id === id; })) return sendJson(res, 400, { error: 'মাধ্যম পাওয়া যায়নি' });
         list = list.filter(function (x) { return x.id !== id; });
       } else {
         return sendJson(res, 400, { error: 'ভুল কাজ' });
       }
       await commit(Object.assign({}, config, { paymentMethods: list }), 'Update payment methods', [], []);
-      return sendJson(res, 200, { methods: list.map(withMethodDisplay) });
+      return sendJson(res, 200, { methods: list.map(withMethodDisplay), eps_configured: epsConfigured(), eps_sandbox: EPS_SANDBOX });
     }
 
     if (req.method === 'POST' && pathname === '/api/admin/payments/approve') {
@@ -3012,6 +3221,48 @@ async function handleOrderReturn(req, res, isSuccess) {
   }
 }
 
+
+async function handleEpsReturn(req, res, kind) {
+  let mtid = '', epsTx = '';
+  try {
+    const u = new URL(req.url, 'http://x');
+    mtid = u.searchParams.get('mtid') || u.searchParams.get('merchantTransactionId') || u.searchParams.get('MerchantTransactionId') || '';
+    epsTx = u.searchParams.get('EPSTransactionId') || u.searchParams.get('EpsTransactionId') || '';
+  } catch (e) {}
+  if (req.method === 'POST') {
+    try {
+      const txt = await readBody(req, 64 * 1024);
+      let b = {};
+      try { b = JSON.parse(txt || '{}'); } catch (e) { b = Object.fromEntries(new URLSearchParams(txt)); }
+      mtid = mtid || String(b.mtid || b.merchantTransactionId || b.MerchantTransactionId || '');
+      epsTx = epsTx || String(b.EPSTransactionId || b.EpsTransactionId || '');
+    } catch (e) {}
+  }
+  const rec = payments.filter(function (x) { return x.source === 'eps' && x.invoice_id === String(mtid); })[0] || null;
+  const isOrder = !!(rec && rec.purpose === 'order');
+  function go(q) {
+    res.writeHead(302, { Location: '/?' + q + (isOrder ? '#my-orders' : '#bfdbfe-money') });
+    res.end();
+  }
+  if (!rec) return go(isOrder ? 'order_error=1' : 'error=1');
+  if (kind !== 'success') {
+    if (rec.status === 'PENDING') { rec.status = kind === 'cancel' ? 'CANCELLED' : 'FAILED'; savePayments(); }
+    return go(isOrder ? 'order_cancelled=1' : 'cancelled=1');
+  }
+  if (rec.status === 'COMPLETED') return go(isOrder ? 'order_paid=1' : 'paid=1');
+  if (!epsConfigured()) return go(isOrder ? 'order_error=1' : 'error=1');
+  try {
+    const v = await epsVerify(rec.invoice_id);
+    if (!epsStatusOk(v)) return go(isOrder ? 'order_pending=1' : 'pending=1');
+    if (epsTx && !(v.EpsTransactionId || v.EPSTransactionId)) v.EpsTransactionId = epsTx;
+    const r = applyEpsPayment(rec, v);
+    if (r.ok) return go(isOrder ? 'order_paid=1' : 'paid=1');
+    return go(isOrder ? 'order_error=1' : 'error=1');
+  } catch (e) {
+    return go(isOrder ? 'order_pending=1' : 'pending=1');
+  }
+}
+
 function handle(req, res) {
   let pathname;
   try {
@@ -3091,6 +3342,12 @@ function handle(req, res) {
   // UddoktaPay থেকে ফেরার রাস্তা (Add Money)
   if (pathname === '/addmoney/success' || pathname === '/addmoney/cancel') {
     handleAddMoneyReturn(req, res, pathname === '/addmoney/success');
+    return;
+  }
+
+  // EPS থেকে ফেরার রাস্তা (success/fail/cancel — verify করেই ক্রেডিট)
+  if (pathname === '/eps/success' || pathname === '/eps/fail' || pathname === '/eps/cancel') {
+    handleEpsReturn(req, res, pathname.slice('/eps/'.length));
     return;
   }
 
@@ -3229,5 +3486,6 @@ server.listen(PORT, '0.0.0.0', () => {
   if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) console.log('⚠️  Google লগইন সেট করা নেই — GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET যোগ করুন');
   if (!FIRE_SMS_KEY) console.log('⚠️  SMS অটো পেমেন্টের key সেট করা নেই — Render Environment-এ FIRE_SMS_KEY যোগ করুন');
   if (!UDDOKTAPAY_API_KEY) console.log('⚠️  UddoktaPay পেমেন্ট সেট করা নেই — UDDOKTAPAY_API_KEY যোগ করুন');
+  console.log(epsConfigured() ? ('EPS Live Payment: configured' + (EPS_SANDBOX ? ' (sandbox)' : '')) : '⚠️  EPS Live Payment এখনও চালু হয়নি — EPS_USERNAME/EPS_PASSWORD/EPS_MERCHANT_ID/EPS_STORE_ID/EPS_HASH_KEY যোগ করুন');
   console.log(USE_GH ? 'Storage: GitHub (' + (GH_REPO || '?') + ' @ ' + GH_BRANCH + ')' : 'Storage: লোকাল (FFX-G সেট করা নেই)');
 });

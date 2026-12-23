@@ -874,6 +874,50 @@ html,body,.pk,.po,.btn,.pay,.q,.card,.nav a,.pv-back{touch-action:manipulation}
 .am-cancel{display:block;text-align:center;margin-top:14px;font-size:13px;font-weight:700;color:var(--v);text-decoration:underline;cursor:pointer}
 .am-foot{display:flex;align-items:center;justify-content:space-between;margin-top:16px;padding-top:12px;border-top:1px solid var(--bd);font-size:12.5px;color:var(--mu)}
 .am-foot a{color:var(--v);font-weight:700;text-decoration:none}
+
+/* ===== Gateway-style payment page (white, 2-col method cards) ===== */
+#amGwBox{background:#fff;border-radius:18px;padding:18px 16px 16px;border:1px solid #e2e8f0;box-shadow:0 18px 40px -28px rgba(2,6,23,.35)}
+.gw-head{display:flex;align-items:flex-start;gap:12px}
+.gw-logo{width:52px;height:52px;border-radius:12px;object-fit:cover;flex-shrink:0;background:#0b2a52}
+.gw-merch{flex:1;min-width:0}
+.gw-merch b{display:block;font-size:19px;color:#0f172a;letter-spacing:-.2px}
+.gw-merch small{display:block;font-size:12.5px;color:#94a3b8;margin-top:2px;word-break:break-all}
+.gw-merch .gw-exp{color:#64748b;font-size:13px;margin-top:3px}
+.gw-amt{text-align:right;flex-shrink:0}
+.gw-amt b{font-size:21px;color:#0f172a;white-space:nowrap}
+.gw-amt small{font-size:12px;color:#64748b;font-weight:700}
+.gw-tabs{display:flex;gap:10px;margin:18px 0 14px;flex-wrap:wrap}
+.gw-tab{display:inline-flex;align-items:center;gap:8px;padding:11px 18px;border-radius:12px;border:1.5px solid #cbd5e1;background:#fff;font-family:inherit;font-size:15px;font-weight:700;color:#334155;cursor:pointer}
+.gw-tab.on{border-color:#2563eb;color:#2563eb;background:#eff6ff}
+.am-gw{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:0}
+.am-gwcd{flex-direction:column;align-items:stretch;gap:0;padding:0;border-radius:14px;border:1.5px solid #e2e8f0;overflow:hidden;text-align:center;background:#fff}
+.am-gwcd.on{border-color:#2563eb;box-shadow:0 0 0 3px rgba(37,99,235,.14);background:#fff}
+.am-gw-ic{flex:1;display:flex;align-items:center;justify-content:center;min-height:74px;padding:14px 10px}
+.am-gw-ic img{height:44px;max-width:130px;object-fit:contain}
+.am-gw-lb{display:block;padding:11px 8px;border-top:1px solid #e2e8f0;font-size:14.5px;font-weight:600;color:#1e293b;background:#fff}
+.am-gwcd.on .am-gw-lb{color:#2563eb}
+.eps-logo{display:inline-flex;flex-direction:column;align-items:center;line-height:1}
+.eps-logo b{font-size:34px;font-weight:900;letter-spacing:1px}
+.eps-logo b i{font-style:normal;color:#009444}
+.eps-logo b u{text-decoration:none;color:#e31e24}
+.eps-logo small{font-size:7.5px;font-weight:800;letter-spacing:1.6px;color:#334155;margin-top:3px}
+.gw-pay{display:flex;align-items:center;justify-content:center;width:100%;height:56px;margin-top:18px;border:0;border-radius:14px;background:#dbeafe;color:#1d4ed8;font-family:inherit;font-size:17px;font-weight:800;cursor:pointer}
+.gw-pay.ready{background:linear-gradient(135deg,#2563eb,#1d4ed8);color:#fff;box-shadow:0 16px 28px -14px rgba(37,99,235,.8)}
+.gw-pay:disabled{opacity:.65}
+.gw-cancel{display:block;text-align:center;margin-top:16px;font-size:14.5px;font-weight:600;color:#2563eb;text-decoration:underline;cursor:pointer}
+.gw-foot{display:flex;align-items:center;justify-content:space-between;margin-top:22px;padding-top:12px;border-top:1px solid #f1f5f9;font-size:13px;color:#94a3b8}
+.gw-foot a{color:#2563eb;font-weight:700;text-decoration:none}
+@media(max-width:380px){.am-gw{gap:10px}.gw-merch b{font-size:16px}.gw-amt b{font-size:17px}}
+#smsPayPop .sp-gwhead{display:flex;align-items:flex-start;gap:11px}
+#smsPayPop .sp-gwhead img{width:46px;height:46px;border-radius:11px;object-fit:cover;background:#0b2a52}
+#smsPayPop .sp-tabs{display:flex;gap:9px;margin:16px 0 12px;flex-wrap:wrap}
+#smsPayPop .sp-methods{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:0 0 6px}
+#smsPayPop .sp-m{flex-direction:column;align-items:stretch;gap:0;padding:0;border-radius:14px;overflow:hidden;text-align:center}
+#smsPayPop .sp-m .sp-ic{flex:1;display:flex;align-items:center;justify-content:center;min-height:66px;padding:12px 8px}
+#smsPayPop .sp-m .sp-ic img{height:40px;width:auto;max-width:120px;object-fit:contain;border-radius:0}
+#smsPayPop .sp-m .sp-lb{display:block;padding:10px 6px;border-top:1px solid #e2e8f0;font-size:14px;font-weight:600;color:#1e293b}
+#smsPayPop .sp-m.on{border-color:#2563eb;box-shadow:0 0 0 3px rgba(37,99,235,.14);background:#fff}
+#smsPayPop .sp-m.on .sp-lb{color:#2563eb}
 .am-minfo{margin-top:12px;padding:14px;border-radius:12px;background:#fffaf5;border:1px solid var(--bd);font-size:15px;color:var(--tx)}
 .am-minfo h4{margin:0;font-size:17px;font-weight:800;color:var(--tx)}
 .am-minfo p{margin:6px 0 0;color:var(--mu);word-break:break-all}
@@ -3465,8 +3509,15 @@ footer .firediamond-contact .ci{background:linear-gradient(135deg,#ffd23f,#ff6a0
   </section>
 
   <section class="am-box" id="amGwBox">
-    <div class="am-h"><span class="ic"><svg class="i"><use href="#wal"/></svg></span><span><b>Payment Gateway</b><small>যেভাবে টাকা পাঠাবেন সিলেক্ট করুন</small></span></div>
-    <div class="am-co"><span><b>FIRE DIAMOND BD</b><small>পেমেন্ট চেকআউট</small></span><span class="am-co-amt"><span id="amCoAmt">0</span> <small>BDT</small></span></div>
+    <div class="gw-head">
+      <img class="gw-logo" src="Main logo.jpg" alt="FIRE DIAMOND BD" data-site-logo>
+      <div class="gw-merch"><b>FIRE DIAMOND BD</b><small>পেমেন্ট চেকআউট</small><small class="gw-exp"><span id="gwTimer">15m 00s</span> পর মেয়াদ শেষ হবে</small></div>
+      <div class="gw-amt"><b><span id="amCoAmt">0</span> <small>BDT</small></b></div>
+    </div>
+    <div class="gw-tabs" id="gwTabs">
+      <button type="button" class="gw-tab on" data-gwtab="all">▦ সব পদ্ধতি</button>
+      <button type="button" class="gw-tab" data-gwtab="mobile">📱 মোবাইল ব্যাংকিং</button>
+    </div>
     <div class="am-gw" id="amGw">লোড হচ্ছে…</div>
     <div class="am-minfo" id="amMinfo" hidden></div>
     <div class="am-tx" id="amTxWrap" hidden>
@@ -3476,6 +3527,9 @@ footer .firediamond-contact .ci{background:linear-gradient(135deg,#ffd23f,#ff6a0
       <div class="am-in"><input id="amTxInp" type="text" autocomplete="off" placeholder="TrxID লিখুন (যেমন: ABC123XYZ9)" maxlength="24"></div>
       <div class="sms-status" id="amSmsStatus" hidden></div>
     </div>
+    <button class="gw-pay" type="button" id="gwPayBtn">0 BDT পেমেন্ট করুন</button>
+    <a class="gw-cancel" href="#" id="gwCancel">বাতিল করে মার্চেন্টে ফিরে যান</a>
+    <div class="gw-foot"><span>🎧 সাপোর্ট</span><a href="#" data-link="telegram-group">Telegram-এ মেসেজ দিন</a><span>বাংলা</span></div>
   </section>
 
   <section class="am-box">
@@ -5712,7 +5766,7 @@ window.__submitOrder=function(viewId,productKey,sel,buy,toastFn){
   // ui()->updateGwUI() reads methods.filter(); when these vars were
   // declared further down, methods was still undefined, the TypeError
   // killed this whole script and the gateway stayed on 'লোড হচ্ছে…' forever.
-  var methods=[], selGw=null; // সিলেক্ট করা মাধ্যমের id
+  var methods=[], selGw=null, gwTab='all', gwDeadline=Date.now()+15*60*1000; // সিলেক্ট করা মাধ্যমের id
   var lastHist=[]; // সাম্প্রতিক Add Money লিস্ট (কোনোটায় টিপ দিলে বিস্তারিত দেখাতে)
   function ui(){
     var lg=$('amLg'); if(lg) lg.style.display=loggedIn?'none':'flex';
@@ -5727,15 +5781,31 @@ window.__submitOrder=function(viewId,productKey,sel,buy,toastFn){
   // Manual মাধ্যম থাকলে সেটাও কার্ড পায়, অ্যাডমিন Approve করে।
   function smsMethods(){ return methods.filter(function(m){ return m.type==='sms'&&m.sms_ready&&m.number; }); }
   function manualMethods(){ return methods.filter(function(m){ return m.type==='manual'; }); }
+  function epsMethod(){ return methods.filter(function(m){ return m.type==='eps'||m.id==='eps'; })[0]||null; }
+  function gwOrder(list){
+    var rank={nagad:0,rocket:1,bkash:2,upay:3,eps:4};
+    return list.slice().sort(function(a,b){ return (rank[a.id]==null?9:rank[a.id])-(rank[b.id]==null?9:rank[b.id]); });
+  }
+  function gwVisible(){
+    var sms=gwOrder(smsMethods());
+    if(gwTab==='mobile') return sms;
+    var out=sms.slice(), ep=epsMethod();
+    if(ep) out.push(ep);
+    return out.concat(manualMethods());
+  }
+  function epsLogoHtml(){ return '<span class="eps-logo"><b><i>E</i><u>PS</u></b><small>EASY PAYMENT SYSTEM</small></span>'; }
   function curAmount(){ var v=parseInt(($('amInp')||{value:''}).value,10); return (!v||v<0)?0:v; }
   function updateUsdt(){ var el=$('amUsdt'); if(el){ el.hidden=true; el.textContent=''; } }
   function updatePayBtn(){
     var amtEl=$('amCoAmt'); if(amtEl) amtEl.textContent=String(curAmount());
+    var amt=curAmount();
+    var gwBtn=$('gwPayBtn');
+    if(gwBtn){ gwBtn.textContent=amt+' BDT পেমেন্ট করুন'; gwBtn.classList.toggle('ready',!!(amt&&selGw)); }
     var goTx=$('amGoTx'); if(!goTx) return;
     if(!loggedIn){ goTx.textContent='Login'; return; }
     if(!selGw){ goTx.textContent='Add Money'; return; }
     var m=methods.filter(function(x){ return x.id===selGw; })[0];
-    goTx.textContent=(m&&m.type==='manual')?'Submit Request':'টাকা পাঠিয়েছি — যাচাই করুন';
+    goTx.textContent=(m&&m.type==='eps')?(amt+' BDT পেমেন্ট করুন'):(m&&m.type==='manual')?'Submit Request':'টাকা পাঠিয়েছি — যাচাই করুন';
   }
   var gwLoading=false;
   function gwError(){
@@ -5768,25 +5838,21 @@ window.__submitOrder=function(viewId,productKey,sel,buy,toastFn){
   }
   window.__reloadPaymentMethods=function(){ loadMethods(0); };
   function gwLogoHtml(m){
-    if(m&&m.logo) return '<img src="'+escHtml(m.logo)+'" alt="" loading="lazy" decoding="async">';
-    return '';
+    if(m&&(m.type==='eps'||m.id==='eps')) return epsLogoHtml();
+    if(m&&m.logo) return '<img src="'+escHtml(m.logo)+'" alt="'+escHtml(m.label||m.name||'')+'" loading="lazy" decoding="async">';
+    return '<b style="font-size:20px;color:#0f172a">'+escHtml((m&&m.name)||'')+'</b>';
   }
   function renderGateways(){
     var box=$('amGw'); if(!box) return;
-    var sms=smsMethods(), mans=manualMethods();
-    if(!sms.length && !mans.length){
-      box.innerHTML='<p style="color:var(--mu);font-size:13px">পেমেন্ট নম্বর এখনও সেট করা হয়নি, একটু পরে চেষ্টা করুন</p>';
+    var vis=gwVisible();
+    if(!vis.length){
+      box.innerHTML='<p style="color:var(--mu);font-size:13px;grid-column:1/-1">'+(gwTab==='mobile'?'মোবাইল ব্যাংকিং নম্বর এখনও সেট করা হয়নি':'পেমেন্ট নম্বর এখনও সেট করা হয়নি, একটু পরে চেষ্টা করুন')+'</p>';
       selGw=null; updateGwUI(); return;
     }
-    if(!sms.concat(mans).some(function(m){ return m.id===selGw; })) selGw=(sms[0]||mans[0]).id;
-    var html='';
-    sms.forEach(function(m){
-      html+='<button type="button" class="am-gwcd'+(selGw===m.id?' on':'')+'" data-gw="'+escHtml(m.id)+'"><span class="am-gw-ic">'+gwLogoHtml(m)+'</span><span class="am-gw-tx"><b>'+escHtml(m.label||m.name)+'</b><small>'+escHtml(m.number)+'</small></span><span class="am-gw-tag">Auto Payment</span><span class="am-gw-dot"></span></button>';
-    });
-    mans.forEach(function(m){
-      html+='<button type="button" class="am-gwcd'+(selGw===m.id?' on':'')+'" data-gw="'+escHtml(m.id)+'"><span class="am-gw-ic">'+gwLogoHtml(m)+'</span><span class="am-gw-tx"><b>'+escHtml(m.label||m.name)+'</b><small>ম্যানুয়াল পেমেন্ট</small></span><span class="am-gw-tag man">Manual</span><span class="am-gw-dot"></span></button>';
-    });
-    box.innerHTML=html;
+    if(!vis.some(function(m){ return m.id===selGw; })) selGw=vis[0].id;
+    box.innerHTML=vis.map(function(m){
+      return '<button type="button" class="am-gwcd'+(selGw===m.id?' on':'')+'" data-gw="'+escHtml(m.id)+'"><span class="am-gw-ic">'+gwLogoHtml(m)+'</span><span class="am-gw-lb">'+escHtml(m.label||m.name)+'</span></button>';
+    }).join('');
     updateGwUI();
   }
   // ম্যানুয়াল মাধ্যমের Details থেকে UID/নম্বর বের করা (রানটাইমে, কোনো ভ্যালু কোডে লেখা নেই)
@@ -5834,6 +5900,11 @@ window.__submitOrder=function(viewId,productKey,sel,buy,toastFn){
         +'</ol>';
       if(m.instructions) html+='<p class="am-note">'+escHtml(m.instructions)+'</p>';
       info.innerHTML=html; info.hidden=false; tx.hidden=false;
+    } else if(m&&(m.type==='eps'||m.id==='eps')){
+      info.innerHTML='<h4>EPS Live Payment</h4><p>'+(m.configured
+        ? '“পেমেন্ট করুন” চাপলে EPS-এর নিরাপদ পেজে যাবেন — কার্ড/মোবাইল ব্যাংকিং দিয়ে পেমেন্ট শেষ হলে টাকা অটো ওয়ালেটে যোগ হবে।'
+        : 'EPS এখনও চালু হয়নি — EPS merchant account চালু হলে এই মাধ্যম দিয়ে পেমেন্ট করা যাবে। আপাতত Nagad/Rocket/bKash দিয়ে পেমেন্ট করুন।')+'</p>';
+      info.hidden=false; tx.hidden=true;
     } else if(m){
       var uid=extractUid(m.details);
       var html2='<h4>'+escHtml(m.label||m.name)+'</h4>';
@@ -5870,6 +5941,23 @@ window.__submitOrder=function(viewId,productKey,sel,buy,toastFn){
       if(uid) copyText(uid, b);
     });
     var cx=$('amCancel'); if(cx) cx.addEventListener('click',function(e){ e.preventDefault(); location.hash=''; });
+    var gc=$('gwCancel'); if(gc) gc.addEventListener('click',function(e){ e.preventDefault(); location.hash=''; });
+    var tabs=$('gwTabs');
+    if(tabs) tabs.addEventListener('click',function(e){
+      var b=e.target.closest?e.target.closest('[data-gwtab]'):null; if(!b) return;
+      gwTab=b.getAttribute('data-gwtab');
+      tabs.querySelectorAll('.gw-tab').forEach(function(x){ x.classList.toggle('on',x===b); });
+      renderGateways();
+    });
+    var gp=$('gwPayBtn');
+    if(gp) gp.addEventListener('click',function(){ var go=$('amGo'); if(go) go.click(); });
+    setInterval(function(){
+      var el=$('gwTimer'); if(!el) return;
+      var left=Math.max(0,gwDeadline-Date.now());
+      if(left<=0){ gwDeadline=Date.now()+15*60*1000; left=15*60*1000; loadMethods(0); }
+      var mm=Math.floor(left/60000), ss=Math.floor((left%60000)/1000);
+      el.textContent=mm+'m '+(ss<10?'0':'')+ss+'s';
+    },1000);
   })();
   loadMethods();
 
@@ -5947,8 +6035,22 @@ window.__submitOrder=function(viewId,productKey,sel,buy,toastFn){
     var btn=$('amGo');
     function resetGo(){ btn.disabled=false; updatePayBtn(); }
     var m=methods.filter(function(x){ return x.id===selGw; })[0];
+    if(m&&(m.type==='eps'||m.id==='eps')){
+      btn.disabled=true; $('amGoTx').textContent='EPS-এ যাওয়া হচ্ছে…';
+      var stE=$('amSmsStatus');
+      fetch('/api/eps/create',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({purpose:'add_money',amount:amt})})
+      .then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j}})})
+      .then(function(o){
+        if(!o.ok) throw new Error(o.j.error||'EPS পেমেন্ট শুরু করা যায়নি');
+        location.href=o.j.payment_url;
+      }).catch(function(ex){
+        if(stE){ stE.hidden=false; stE.className='sms-status err'; stE.textContent='❌ '+readableErr(ex); }
+        toast(readableErr(ex),4500); resetGo();
+      });
+      return;
+    }
     var tx=$('amTxInp').value.trim();
-    if(tx.length<6){ toast('সঠিক TrxID দিন'); $('amTxInp').focus(); return; }
+    if(tx.length<6){ toast(m&&m.number?('আগে '+m.number+' নম্বরে ঠিক ৳'+amt+' Send Money করে TrxID দিন'):'সঠিক TrxID দিন',4200); $('amTxInp').focus(); return; }
     if(m&&m.type==='manual'){
       btn.disabled=true; $('amGoTx').textContent='পাঠানো হচ্ছে…';
       fetch('/api/addmoney/manual',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({method_id:selGw,amount:amt,transaction_id:tx})}).then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j}})}).then(function(o){
@@ -6023,22 +6125,44 @@ window.__submitOrder=function(viewId,productKey,sel,buy,toastFn){
       pop.addEventListener('click',function(e){ if(e.target===pop) close(); });
     }
     var box=pop.querySelector('#smsPayBox');
-    var sel=methods[0]?methods[0].id:null;
+    var rank={nagad:0,rocket:1,bkash:2,upay:3,eps:4};
+    methods=methods.slice().sort(function(a,b){ return (rank[a.id]==null?9:rank[a.id])-(rank[b.id]==null?9:rank[b.id]); });
+    var sel=methods[0]?methods[0].id:null, spTab='all', spDeadline=Date.now()+15*60*1000, spTimer=null;
+    function spVisible(){ return spTab==='mobile'?methods.filter(function(x){return x.type==='sms';}):methods; }
+    function spLogo(x){
+      if(x.type==='eps'||x.id==='eps') return '<span class="eps-logo"><b><i>E</i><u>PS</u></b><small>EASY PAYMENT SYSTEM</small></span>';
+      return x.logo?'<img src="'+esc(x.logo)+'" alt="'+esc(x.label||x.name||'')+'">':'<b style="font-size:20px;color:#0f172a">'+esc(x.name||'')+'</b>';
+    }
     function draw(statusHtml){
       var m=methods.filter(function(x){return x.id===sel;})[0]||methods[0]||{};
-      box.innerHTML='<h3>💳 পেমেন্ট করুন — ৳'+esc(amount)+'</h3>'
-        +'<div class="sp-sub">অর্ডার <b>'+esc(order.id)+'</b> · '+esc(order.product||'')+' — '+esc(order.package||'')+'<br>নিচের যেকোনো নম্বরে <b>ঠিক ৳'+esc(amount)+'</b> Send Money করুন, তারপর TrxID দিন। SMS মিললেই অর্ডার অটো চালু হবে।</div>'
-        +'<div class="sp-methods">'+methods.map(function(x){
-            return '<button type="button" class="sp-m'+(x.id===sel?' on':'')+'" data-m="'+esc(x.id)+'">'+(x.logo?'<img src="'+esc(x.logo)+'" alt="">':'')+'<span><b>'+esc(x.label||x.name)+'</b><br><small>'+esc(x.number)+'</small></span></button>';
+      var isEps=(m.type==='eps'||m.id==='eps');
+      box.innerHTML='<div class="sp-gwhead"><img src="Main logo.jpg" alt="FIRE DIAMOND BD"><div style="flex:1;min-width:0"><b style="font-size:18px;color:#0f172a">FIRE DIAMOND BD</b><div style="font-size:12.5px;color:#94a3b8">অর্ডার '+esc(order.id)+'</div><div style="font-size:13px;color:#64748b"><span id="spTimer">15m 00s</span> পর মেয়াদ শেষ হবে</div></div><b style="font-size:20px;color:#0f172a;white-space:nowrap">'+esc(amount)+' <small style="font-size:12px;color:#64748b">BDT</small></b></div>'
+        +'<div class="sp-sub" style="margin-top:10px">'+esc(order.product||'')+' — '+esc(order.package||'')+'</div>'
+        +'<div class="sp-tabs gw-tabs" style="margin:14px 0 12px"><button type="button" class="gw-tab'+(spTab==='all'?' on':'')+'" data-sptab="all">▦ সব পদ্ধতি</button><button type="button" class="gw-tab'+(spTab==='mobile'?' on':'')+'" data-sptab="mobile">📱 মোবাইল ব্যাংকিং</button></div>'
+        +'<div class="sp-methods">'+spVisible().map(function(x){
+            return '<button type="button" class="sp-m'+(x.id===sel?' on':'')+'" data-m="'+esc(x.id)+'"><span class="sp-ic">'+spLogo(x)+'</span><span class="sp-lb">'+esc(x.label||x.name)+'</span></button>';
           }).join('')+'</div>'
-        +'<div class="sp-num"><small>'+esc(m.name||'')+' — এই নম্বরে Send Money করুন</small><b>'+esc(m.number||'')+'</b><button type="button" class="sp-copy" id="spCopy">নম্বর কপি করুন</button></div>'
-        +'<label for="spSender">যে নম্বর থেকে টাকা পাঠিয়েছেন</label><input id="spSender" type="tel" inputmode="numeric" placeholder="01XXXXXXXXX" maxlength="14">'
-        +'<label for="spTx">TrxID *</label><input id="spTx" type="text" placeholder="TrxID লিখুন (যেমন: ABC123XYZ9)" maxlength="24">'
+        +(isEps
+          ? '<div class="sp-sub" style="margin-top:10px">'+(m.configured?'“পেমেন্ট করুন” চাপলে EPS-এর নিরাপদ পেজে যাবেন — পেমেন্ট শেষ হলে অর্ডার অটো চালু হবে।':'EPS এখনও চালু হয়নি — EPS merchant account চালু হলে এই মাধ্যম দিয়ে পেমেন্ট করা যাবে। আপাতত Nagad/Rocket/bKash দিয়ে পেমেন্ট করুন।')+'</div>'
+          : '<div class="sp-num"><small>'+esc(m.name||'')+' — এই নম্বরে ঠিক ৳'+esc(amount)+' Send Money করুন</small><b>'+esc(m.number||'')+'</b><button type="button" class="sp-copy" id="spCopy">নম্বর কপি করুন</button></div>'
+            +'<label for="spSender">যে নম্বর থেকে টাকা পাঠিয়েছেন</label><input id="spSender" type="tel" inputmode="numeric" placeholder="01XXXXXXXXX" maxlength="14">'
+            +'<label for="spTx">TrxID *</label><input id="spTx" type="text" placeholder="TrxID লিখুন (যেমন: ABC123XYZ9)" maxlength="24">')
         +(statusHtml||'')
-        +'<button type="button" class="sp-go" id="spGo">টাকা পাঠিয়েছি — যাচাই করুন</button>'
+        +'<button type="button" class="sp-go" id="spGo">'+esc(amount)+' BDT পেমেন্ট করুন</button>'
+        +'<a href="#" id="spCancel" style="display:block;text-align:center;margin-top:14px;color:#2563eb;font-weight:600;text-decoration:underline">বাতিল করে মার্চেন্টে ফিরে যান</a>'
         +'<button type="button" class="sp-close" id="spClose">পরে পেমেন্ট করবো</button>';
-      box.querySelectorAll('.sp-m').forEach(function(b){ b.onclick=function(){ sel=b.getAttribute('data-m'); var sv=box.querySelector('#spSender').value, tv=box.querySelector('#spTx').value; draw(); box.querySelector('#spSender').value=sv; box.querySelector('#spTx').value=tv; }; });
-      box.querySelector('#spCopy').onclick=function(){
+      box.querySelectorAll('[data-sptab]').forEach(function(b){ b.onclick=function(){ spTab=b.getAttribute('data-sptab'); var vis=spVisible(); if(!vis.some(function(x){return x.id===sel;})) sel=vis[0]?vis[0].id:null; draw(); }; });
+      if(spTimer) clearInterval(spTimer);
+      spTimer=setInterval(function(){
+        var el=box.querySelector('#spTimer'); if(!el){ clearInterval(spTimer); return; }
+        var left=Math.max(0,spDeadline-Date.now());
+        if(left<=0){ spDeadline=Date.now()+15*60*1000; left=15*60*1000; }
+        var mm=Math.floor(left/60000), ss=Math.floor((left%60000)/1000);
+        el.textContent=mm+'m '+(ss<10?'0':'')+ss+'s';
+      },1000);
+      var cn=box.querySelector('#spCancel'); if(cn) cn.onclick=function(e){ e.preventDefault(); close(); };
+      box.querySelectorAll('.sp-m').forEach(function(b){ b.onclick=function(){ sel=b.getAttribute('data-m'); var se=box.querySelector('#spSender'), te=box.querySelector('#spTx'); var sv=se?se.value:'', tv=te?te.value:''; draw(); var se2=box.querySelector('#spSender'), te2=box.querySelector('#spTx'); if(se2)se2.value=sv; if(te2)te2.value=tv; }; });
+      var cpBtn=box.querySelector('#spCopy'); if(cpBtn) cpBtn.onclick=function(){
         var num=m.number||'';
         function ok(){ var c=box.querySelector('#spCopy'); if(c)c.textContent='কপি হয়েছে ✓'; }
         if(navigator.clipboard&&navigator.clipboard.writeText) navigator.clipboard.writeText(num).then(ok,function(){});
@@ -6053,9 +6177,18 @@ window.__submitOrder=function(viewId,productKey,sel,buy,toastFn){
       var go=box.querySelector('#spGo'); box.insertBefore(d,go);
     }
     function submit(){
+      var cur=methods.filter(function(x){return x.id===sel;})[0]||{};
+      if(cur.type==='eps'||cur.id==='eps'){
+        var goE=box.querySelector('#spGo'); goE.disabled=true; goE.textContent='EPS-এ যাওয়া হচ্ছে…';
+        fetch('/api/eps/create',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({purpose:'order',order_id:order.id})})
+        .then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j}})})
+        .then(function(o){ if(!o.ok) throw new Error(o.j.error||'EPS পেমেন্ট শুরু করা যায়নি'); location.href=o.j.payment_url; })
+        .catch(function(ex){ setStatus('❌ '+((ex&&ex.message)||'EPS পেমেন্ট শুরু করা যায়নি'),'err'); goE.disabled=false; goE.textContent=amount+' BDT পেমেন্ট করুন'; });
+        return;
+      }
       var tx=box.querySelector('#spTx').value.trim();
       var sender=box.querySelector('#spSender').value.trim();
-      if(tx.length<6){ setStatus('❌ সঠিক TrxID দিন','err'); box.querySelector('#spTx').focus(); return; }
+      if(tx.length<6){ setStatus('❌ আগে নম্বরে ঠিক ৳'+amount+' Send Money করে সঠিক TrxID দিন','err'); box.querySelector('#spTx').focus(); return; }
       var go=box.querySelector('#spGo'); go.disabled=true; go.textContent='যাচাই হচ্ছে…';
       setStatus('⏳ পেমেন্ট যাচাই হচ্ছে… SMS মিললেই অর্ডার চালু হবে, এই পেজেই থাকুন।');
       fetch('/api/sms-payment/claim',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({purpose:'order',order_id:order.id,method_id:sel,transaction_id:tx,sender_number:sender})})
