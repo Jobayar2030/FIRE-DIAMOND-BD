@@ -3517,10 +3517,7 @@ footer .firediamond-contact .ci{background:linear-gradient(135deg,#ffd23f,#ff6a0
       <div class="gw-merch"><b>FIRE DIAMOND BD</b><small>পেমেন্ট চেকআউট</small><small class="gw-exp"><span id="gwTimer">15m 00s</span> পর মেয়াদ শেষ হবে</small></div>
       <div class="gw-amt"><b><span id="amCoAmt">0</span> <small>BDT</small></b></div>
     </div>
-    <div class="gw-tabs" id="gwTabs">
-      <button type="button" class="gw-tab on" data-gwtab="all">▦ সব পদ্ধতি</button>
-      <button type="button" class="gw-tab" data-gwtab="mobile">📱 মোবাইল ব্যাংকিং</button>
-    </div>
+    <!-- শুধু KS Pay — তাই সব পদ্ধতি / মোবাইল ব্যাংকিং ট্যাব নেই -->
     <div class="am-gw" id="amGw">লোড হচ্ছে…</div>
     <div class="am-minfo" id="amMinfo" hidden></div>
     <div class="am-tx" id="amTxWrap" hidden>
@@ -5791,13 +5788,10 @@ window.__submitOrder=function(viewId,productKey,sel,buy,toastFn){
     return list.slice().sort(function(a,b){ return (rank[a.id]==null?9:rank[a.id])-(rank[b.id]==null?9:rank[b.id]); });
   }
   function gwVisible(){
-    var sms=gwOrder(smsMethods());
-    if(gwTab==='mobile') return sms;
-    var out=sms.slice(), km=ksMethod();
-    if(km) out.push(km);
-    var ep=epsMethod();
-    if(ep) out.push(ep);
-    return out.concat(manualMethods());
+    // FIRE checkout-এ শুধু KS Pay কার্ড — bKash/Nagad/Rocket/Upay/EPS এখানে নয়,
+    // ওগুলো KS Pay-এর নিজের checkout পেজে থাকে।
+    var km=ksMethod();
+    return km?[km]:[];
   }
   function epsLogoHtml(){ return '<span class="eps-logo"><b><i>E</i><u>PS</u></b><small>EASY PAYMENT SYSTEM</small></span>'; }
   function ksLogoHtml(){ return '<span class="ks-logo"><b>KS Pay</b><small>AUTO PAYMENT GATEWAY</small></span>'; }
@@ -5835,7 +5829,7 @@ window.__submitOrder=function(viewId,productKey,sel,buy,toastFn){
     Promise.race([req,timed])
     .then(function(j){
       gwLoading=false;
-      methods=(j&&j.methods)||[];
+      methods=((j&&j.methods)||[]).filter(function(m){ return m.type==='kspay'||m.id==='kspay'; });
       renderGateways();
     }).catch(function(){
       gwLoading=false;
@@ -5854,12 +5848,12 @@ window.__submitOrder=function(viewId,productKey,sel,buy,toastFn){
     var box=$('amGw'); if(!box) return;
     var vis=gwVisible();
     if(!vis.length){
-      box.innerHTML='<p style="color:var(--mu);font-size:13px;grid-column:1/-1">'+(gwTab==='mobile'?'মোবাইল ব্যাংকিং নম্বর এখনও সেট করা হয়নি':'পেমেন্ট নম্বর এখনও সেট করা হয়নি, একটু পরে চেষ্টা করুন')+'</p>';
+      box.innerHTML='<p style="color:var(--mu);font-size:13px;grid-column:1/-1">KS Pay পেমেন্ট এখন চালু নেই, একটু পরে চেষ্টা করুন</p>';
       selGw=null; updateGwUI(); return;
     }
     if(!vis.some(function(m){ return m.id===selGw; })) selGw=vis[0].id;
     box.innerHTML=vis.map(function(m){
-      return '<button type="button" class="am-gwcd'+(selGw===m.id?' on':'')+'" data-gw="'+escHtml(m.id)+'"><span class="am-gw-ic">'+gwLogoHtml(m)+'</span><span class="am-gw-lb">'+escHtml(m.label||m.name)+'</span></button>';
+      return '<button type="button" class="am-gwcd'+(selGw===m.id?' on':'')+'" style="grid-column:1/-1" data-gw="'+escHtml(m.id)+'"><span class="am-gw-ic">'+gwLogoHtml(m)+'</span><span class="am-gw-lb">'+escHtml(m.label||m.name)+'</span></button>';
     }).join('');
     updateGwUI();
   }
@@ -6150,10 +6144,10 @@ window.__submitOrder=function(viewId,productKey,sel,buy,toastFn){
       pop.addEventListener('click',function(e){ if(e.target===pop) close(); });
     }
     var box=pop.querySelector('#smsPayBox');
-    var rank={nagad:0,rocket:1,bkash:2,upay:3,kspay:4,eps:5};
-    methods=methods.slice().sort(function(a,b){ return (rank[a.id]==null?9:rank[a.id])-(rank[b.id]==null?9:rank[b.id]); });
+    // Instant Pay-তেও শুধু KS Pay কার্ড।
+    methods=methods.filter(function(x){ return x.type==='kspay'||x.id==='kspay'; });
     var sel=methods[0]?methods[0].id:null, spTab='all', spDeadline=Date.now()+15*60*1000, spTimer=null;
-    function spVisible(){ return spTab==='mobile'?methods.filter(function(x){return x.type==='sms';}):methods; }
+    function spVisible(){ return methods; }
     function spLogo(x){
       if(x.type==='kspay'||x.id==='kspay') return '<span class="ks-logo"><b>KS Pay</b><small>AUTO PAYMENT GATEWAY</small></span>';
       if(x.type==='eps'||x.id==='eps') return '<span class="eps-logo"><b><i>E</i><u>PS</u></b><small>EASY PAYMENT SYSTEM</small></span>';
@@ -6164,9 +6158,8 @@ window.__submitOrder=function(viewId,productKey,sel,buy,toastFn){
       var isEps=(m.type==='eps'||m.id==='eps'); var isKs=(m.type==='kspay'||m.id==='kspay');
       box.innerHTML='<div class="sp-gwhead"><img src="Main logo.jpg" alt="FIRE DIAMOND BD"><div style="flex:1;min-width:0"><b style="font-size:18px;color:#0f172a">FIRE DIAMOND BD</b><div style="font-size:12.5px;color:#94a3b8">অর্ডার '+esc(order.id)+'</div><div style="font-size:13px;color:#64748b"><span id="spTimer">15m 00s</span> পর মেয়াদ শেষ হবে</div></div><b style="font-size:20px;color:#0f172a;white-space:nowrap">'+esc(amount)+' <small style="font-size:12px;color:#64748b">BDT</small></b></div>'
         +'<div class="sp-sub" style="margin-top:10px">'+esc(order.product||'')+' — '+esc(order.package||'')+'</div>'
-        +'<div class="sp-tabs gw-tabs" style="margin:14px 0 12px"><button type="button" class="gw-tab'+(spTab==='all'?' on':'')+'" data-sptab="all">▦ সব পদ্ধতি</button><button type="button" class="gw-tab'+(spTab==='mobile'?' on':'')+'" data-sptab="mobile">📱 মোবাইল ব্যাংকিং</button></div>'
-        +'<div class="sp-methods">'+spVisible().map(function(x){
-            return '<button type="button" class="sp-m'+(x.id===sel?' on':'')+'" data-m="'+esc(x.id)+'"><span class="sp-ic">'+spLogo(x)+'</span><span class="sp-lb">'+esc(x.label||x.name)+'</span></button>';
+        +'<div class="sp-methods" style="margin-top:14px">'+spVisible().map(function(x){
+            return '<button type="button" class="sp-m'+(x.id===sel?' on':'')+'" style="grid-column:1/-1" data-m="'+esc(x.id)+'"><span class="sp-ic">'+spLogo(x)+'</span><span class="sp-lb">'+esc(x.label||x.name)+'</span></button>';
           }).join('')+'</div>'
         +(isKs
           ? '<div class="sp-sub" style="margin-top:10px">“পেমেন্ট করুন” চাপলে KS Pay-এর পেজে যাবেন — পেমেন্ট শেষ হলে অর্ডার অটো চালু হবে।</div>'

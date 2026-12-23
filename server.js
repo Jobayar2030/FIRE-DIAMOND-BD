@@ -2520,9 +2520,9 @@ async function handleApi(req, res, pathname) {
     }
 
     if (req.method === 'GET' && pathname === '/api/payment-methods') {
-      const list = getPaymentMethods().filter(function (m) { return m.enabled; })
-        // KS Pay key সেট না থাকলে কার্ড নয় — SMS gateway fallback-ই চলবে
-        .filter(function (m) { return !(m.type === 'kspay' || m.id === 'kspay') || ksPayConfigured(); })
+      // FIRE checkout-এ শুধু KS Pay — bKash/Nagad/Rocket/Upay/EPS কার্ড এখানে নয়,
+      // ওগুলো KS Pay-এর নিজের checkout পেজে থাকে।
+      const list = getPaymentMethods().filter(function (m) { return m.enabled && (m.type === 'kspay' || m.id === 'kspay'); })
         .map(function (m) {
         const d = withMethodDisplay(m);
         return { id: d.id, name: d.name, label: d.label, logo: d.logo, type: d.type, details: (d.type === 'eps' || d.type === 'kspay') ? '' : (d.details || ''), number: d.type === 'sms' ? methodNumber(d) : '', sms_ready: d.type === 'sms' && !!methodNumber(d), configured: d.type === 'eps' ? epsConfigured() : d.type === 'kspay' ? ksPayConfigured() : undefined, instructions: d.instructions || '' };
@@ -2643,18 +2643,18 @@ async function handleApi(req, res, pathname) {
       }
       // Instant Pay (নিজস্ব SMS): অর্ডার AWAITING_PAYMENT থাকে, কাস্টমার Send Money করে
       // TrxID দিলে ফোনের SMS মিললেই অর্ডার PROCESSING হবে।
-      if (smsMethodsReady().length || epsMethod() || (ksPayMethod() && ksPayConfigured())) {
+      // Instant Pay-তেও শুধু KS Pay — অন্য কোনো মাধ্যমের কার্ড নয়।
+      if (ksPayMethod() && ksPayConfigured()) {
         order.status = 'AWAITING_PAYMENT';
         orders.unshift(order);
         if (orders.length > 1000) orders.length = 1000;
         saveOrders();
-        const gwMethods = smsMethodsReady().map(function (m) { const d = withMethodDisplay(m); return { id: d.id, name: d.name, label: d.label, logo: d.logo, type: 'sms', number: methodNumber(d), sms_ready: true, instructions: d.instructions || '' }; });
-        const em = epsMethod();
-        if (em) { const d = withMethodDisplay(em); gwMethods.push({ id: 'eps', name: 'EPS', label: d.label, logo: '', type: 'eps', number: '', sms_ready: false, configured: epsConfigured(), instructions: d.instructions || '' }); }
         const km = ksPayMethod();
-        if (km && ksPayConfigured()) { const d = withMethodDisplay(km); gwMethods.push({ id: 'kspay', name: 'KS Pay', label: d.label, logo: '', type: 'kspay', number: '', sms_ready: false, configured: true, instructions: d.instructions || '' }); }
+        const d = withMethodDisplay(km);
+        const gwMethods = [{ id: 'kspay', name: 'KS Pay', label: d.label, logo: '', type: 'kspay', number: '', sms_ready: false, configured: true, instructions: d.instructions || '' }];
         return sendJson(res, 200, { ok: true, order: publicOrder(order, false), sms_pay: true, gateway_pay: true, amount: price, methods: gwMethods });
       }
+      return sendJson(res, 503, { error: 'KS Pay পেমেন্ট এখন চালু নেই, একটু পরে আবার চেষ্টা করুন' });
       // Instant Pay: আগে checkout তৈরি, সফল হলেই অর্ডার সেভ (ব্যর্থ হলে অর্ডার থাকবে না)
       if (!UDDOKTAPAY_API_KEY) return sendJson(res, 503, { error: 'পেমেন্ট নম্বর এখনও সেট করা হয়নি। অ্যাডমিন প্যানেল থেকে bKash/Nagad নম্বর বসান।' });
       let ch;
