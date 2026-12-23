@@ -135,7 +135,13 @@ const IMAGES = {
   tl: { file: 'TIKTOK LIKES.jpg', prefix: 'img-tl' },
   fbf: { file: 'FACEBOOK FOLLOWERS.jpg', prefix: 'img-fbf' },
   fbl: { file: 'FACEBOOK LIKES.jpg', prefix: 'img-fbl' },
-  pop:      { file: 'Notification.jpg',       prefix: 'img-pop' }
+  pop:      { file: 'Notification.jpg',       prefix: 'img-pop' },
+  // Support-bot logo: no default file on disk — when unset the site shows
+  // the 🔥 emoji. Stored in config.images.botLogo via the normal admin
+  // image-upload flow (kind 'botLogo'); 'file' is a unique placeholder
+  // name that never appears in FFX.html, so homepage image replacement
+  // cannot touch the header/product images.
+  botLogo:  { file: 'bot-logo-none.png',      prefix: 'bot-logo' }
 };
 const IMG_KEYS = Object.keys(IMAGES);
 
@@ -1834,7 +1840,8 @@ function applyTexts(html, inj) {
   if (T.sec2) html = html.split('<em>GAMES &amp; MORE</em>').join('<em>' + esc(T.sec2) + '</em>');
   if (T.contactEmail) html = html.split('mailto:support@firediamondbd.com').join('mailto:' + esc(T.contactEmail));
   if (T.contactPhone && /^\+?[0-9\- ]{6,}$/.test(T.contactPhone)) html = html.replace('<a href="#" aria-label="WhatsApp / Phone">', '<a href="https://wa.me/' + T.contactPhone.replace(/[^0-9]/g, '').replace(/^0/, '880') + '" target="_blank" rel="noopener noreferrer" aria-label="WhatsApp / Phone">');
-  inj.push('window.__BOT = ' + JSON.stringify({ name: T.botName || 'Fire Bot', welcome: T.botWelcome || '' }).replace(/</g, '\\u003c') + ';');
+  const botLogoFile = imgGet(config, 'botLogo');
+  inj.push('window.__BOT = ' + JSON.stringify({ name: T.botName || 'Fire Bot', welcome: T.botWelcome || '', logo: botLogoFile ? '/uploads/' + botLogoFile : '' }).replace(/</g, '\\u003c') + ';');
   if (T.playUrl) html = html.replace('<a class="play" href="#">', '<a class="play" href="' + esc(T.playUrl) + '" target="_blank" rel="noopener noreferrer">');
   return html;
 }

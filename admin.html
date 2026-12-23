@@ -958,7 +958,7 @@ function imageCard(o){
    '<h2><span class="sc-ic">'+icon('img')+'</span><span class="sc-t">'+esc(o.title)+'</span></h2>'+
    '<p class="d">'+o.desc+'</p>'+
    '<div class="imgrow">'+
-     '<div class="prev '+(o.round?'logo':'')+'"><img alt="" loading="lazy" decoding="async"><span class="tag"></span></div>'+
+     '<div class="prev '+(o.round?'logo':'')+'"><span class="ph" style="display:none;font-size:56px;line-height:1">'+(o.placeholder||'')+'</span><img alt="" loading="lazy" decoding="async"><span class="tag"></span></div>'+
      '<div class="imgctl">'+
        '<label class="drop"><input type="file" accept="image/png,image/jpeg,image/webp" hidden>'+
          'Choose an image or drop it here<small>'+esc(o.hint)+'</small></label>'+
@@ -975,7 +975,9 @@ function imageCard(o){
   function showCurrent(){
     pending=null;saveBtn.disabled=true;
     var I=state.cfg.images[o.key];
-    im.src=I.src||I.def;
+    var ph=$('.ph',card);
+    if(!I.src&&o.placeholder){ im.style.display='none'; im.removeAttribute('src'); if(ph)ph.style.display=''; }
+    else{ im.style.display=''; if(ph)ph.style.display='none'; im.src=I.src||I.def; }
     tag.textContent=I.custom?'Current':'Default';
     rstBtn.style.display=I.custom?'':'none';
   }
@@ -983,6 +985,7 @@ function imageCard(o){
     if(!f)return;
     try{
       pending=await prepImage(f,o.maxDim,o.square);
+      im.style.display='';var ph2=$('.ph',card);if(ph2)ph2.style.display='none';
       im.src=pending;tag.textContent='আপলোড হচ্ছে…';saveBtn.disabled=true;
       await doSave(); // ছবি বাছলেই সঙ্গে সঙ্গে সেভ হবে — আলাদা করে Save চাপতে হবে না
     }catch(e){toast(e.message,'bad')}
@@ -1061,6 +1064,7 @@ function drawSite(){
        '<div class="ed s-help"><span class="s-ic">'+svgi('tg',1)+'</span><span><b>Email</b><small>'+esc(tv('contactEmail'))+'</small></span>'+pen('Edit email','t:contactEmail')+'</div>'+
        '<div class="ed s-nt"><b>Support bot:</b><p>'+esc(tv('botName'))+' — '+esc(tv('botWelcome'))+'</p>'+pen('Edit bot name','t:botName')+'</div>'+
        '<div class="ed"><span class="s-q"><b>Bot welcome message</b></span>'+pen('Edit bot welcome','t:botWelcome')+'</div>'+
+       '<div class="ed"><span class="s-q">'+(I.botLogo&&I.botLogo.src?'<img src="'+esc(I.botLogo.src)+'" alt="" style="width:28px;height:28px;border-radius:50%;object-fit:cover;flex-shrink:0">':'<span class="s-ic">🔥</span>')+'<b>Bot logo</b><small style="color:var(--mu)">'+(I.botLogo&&I.botLogo.custom?'Custom logo':'Default 🔥')+'</small></span>'+pen('Edit bot logo','botlogo')+'</div>'+
        '<div class="ed s-copy">© '+esc(tv('siteName'))+'. All rights reserved.'+pen('Edit website name','t:siteName')+'</div>'+
      '</div>'+
      '</div>';
@@ -1068,7 +1072,7 @@ function drawSite(){
   siteRoot.querySelectorAll('[data-edit]').forEach(function(b){
     b.onclick=function(){
       var k=b.dataset.edit;
-      if(k==='logo')editLogo();else if(k==='banners')editBanners();else if(k==='pop')editPop();
+      if(k==='logo')editLogo();else if(k==='botlogo')editBotLogo();else if(k==='banners')editBanners();else if(k==='pop')editPop();
       else if(k.indexOf('p:')===0)editProduct(k.slice(2));else if(k.indexOf('t:')===0)editText(k.slice(2));
       else editQuick(parseInt(k.slice(1),10));
     };
@@ -1100,6 +1104,17 @@ function editLogo(){
     b.appendChild(imageCard({
       key:'logo',title:'Website logo',round:false,maxDim:512,square:false,
       desc:'Changing this updates both the logo at the top of the main website and the browser icon (favicon).',
+      hint:'PNG / JPG / WEBP, সর্বোচ্চ ৩MB — ছবি দিলেই সঙ্গে সঙ্গে সেভ হবে',
+      after:function(){drawSite()}
+    }));
+  });
+}
+
+function editBotLogo(){
+  openSheet('Bot logo',function(b){
+    b.appendChild(imageCard({
+      key:'botLogo',title:'Bot logo',round:true,maxDim:256,square:true,placeholder:'🔥',
+      desc:'Support bot-এর গোল বাটনে এই ছবিটা দেখাবে (chat header-এও)। ছবি না দিলে আগের 🔥 icon-ই থাকবে। Default চাপলে আবার 🔥 ফিরে আসবে। Square ছবি সবচেয়ে ভালো দেখায়।',
       hint:'PNG / JPG / WEBP, সর্বোচ্চ ৩MB — ছবি দিলেই সঙ্গে সঙ্গে সেভ হবে',
       after:function(){drawSite()}
     }));

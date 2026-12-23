@@ -5708,8 +5708,14 @@ window.__submitOrder=function(viewId,productKey,sel,buy,toastFn){
     ui();
     if(loggedIn) loadHist(); // লগইনের পর সাম্প্রতিক Add Money লিস্টটা রিফ্রেশ করো (নইলে খালি দেখাতে পারে)
   };
+  // NOTE: methods/selGw must be initialised BEFORE ui() below runs —
+  // ui()->updateGwUI() reads methods.filter(); when these vars were
+  // declared further down, methods was still undefined, the TypeError
+  // killed this whole script and the gateway stayed on 'লোড হচ্ছে…' forever.
+  var methods=[], selGw=null; // সিলেক্ট করা মাধ্যমের id
+  var lastHist=[]; // সাম্প্রতিক Add Money লিস্ট (কোনোটায় টিপ দিলে বিস্তারিত দেখাতে)
   function ui(){
-    $('amLg').style.display=loggedIn?'none':'flex';
+    var lg=$('amLg'); if(lg) lg.style.display=loggedIn?'none':'flex';
     updateGwUI();
   }
   ui();
@@ -5719,8 +5725,6 @@ window.__submitOrder=function(viewId,productKey,sel,buy,toastFn){
   // চালু + নম্বর বসানো sms মাধ্যম (bKash/Nagad/Rocket/Upay) প্রতিটা নিজের কার্ড পায়:
   // কাস্টমার ওই নম্বরে Send Money করে TrxID দিলে ফোনের SMS মিললেই অটো ক্রেডিট।
   // Manual মাধ্যম থাকলে সেটাও কার্ড পায়, অ্যাডমিন Approve করে।
-  var methods=[], selGw=null; // সিলেক্ট করা মাধ্যমের id
-  var lastHist=[]; // সাম্প্রতিক Add Money লিস্ট (কোনোটায় টিপ দিলে বিস্তারিত দেখাতে)
   function smsMethods(){ return methods.filter(function(m){ return m.type==='sms'&&m.sms_ready&&m.number; }); }
   function manualMethods(){ return methods.filter(function(m){ return m.type==='manual'; }); }
   function curAmount(){ var v=parseInt(($('amInp')||{value:''}).value,10); return (!v||v<0)?0:v; }
@@ -5733,14 +5737,36 @@ window.__submitOrder=function(viewId,productKey,sel,buy,toastFn){
     var m=methods.filter(function(x){ return x.id===selGw; })[0];
     goTx.textContent=(m&&m.type==='manual')?'Submit Request':'টাকা পাঠিয়েছি — যাচাই করুন';
   }
-  function loadMethods(){
-    fetch('/api/payment-methods',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){
+  var gwLoading=false;
+  function gwError(){
+    var box=$('amGw'); if(!box) return;
+    box.innerHTML='<p style="color:var(--mu);font-size:13px;margin:0 0 10px">পেমেন্ট মাধ্যম লোড করা যায়নি — ইন্টারনেট চেক করে আবার চেষ্টা করুন।</p>'
+      +'<button type="button" data-gw-retry="1" style="border:0;border-radius:12px;padding:10px 18px;font-weight:800;color:#fff;background:linear-gradient(135deg,#009dff,#006fe6);cursor:pointer">আবার চেষ্টা করুন</button>';
+    selGw=null; updateGwUI();
+  }
+  function loadMethods(attempt){
+    if(gwLoading) return;
+    gwLoading=true;
+    attempt=attempt||0;
+    var box=$('amGw');
+    if(box && !methods.length) box.innerHTML='<p style="color:var(--mu);font-size:13px">লোড হচ্ছে…</p>';
+    // Timeout via Promise.race (no AbortSignal: works everywhere, and a
+    // hung request can never leave the gateway on 'লোড হচ্ছে…' forever).
+    var req=fetch('/api/payment-methods?_='+Date.now(),{credentials:'same-origin',cache:'no-store'})
+    .then(function(r){ if(!r.ok) throw new Error('http '+r.status); return r.json(); });
+    var timed=new Promise(function(_,rej){ setTimeout(function(){rej(new Error('timeout'))},15000); });
+    Promise.race([req,timed])
+    .then(function(j){
+      gwLoading=false;
       methods=(j&&j.methods)||[];
       renderGateways();
     }).catch(function(){
-      var box=$('amGw'); if(box) box.innerHTML='<p style="color:var(--mu);font-size:13px">গেটওয়ে লোড করা যায়নি</p>';
+      gwLoading=false;
+      if(attempt<2){ setTimeout(function(){loadMethods(attempt+1)},1500*(attempt+1)); }
+      else gwError();
     });
   }
+  window.__reloadPaymentMethods=function(){ loadMethods(0); };
   function gwLogoHtml(m){
     if(m&&m.logo) return '<img src="'+escHtml(m.logo)+'" alt="" loading="lazy" decoding="async">';
     return '';
@@ -5794,7 +5820,7 @@ window.__submitOrder=function(viewId,productKey,sel,buy,toastFn){
   function updateGwUI(){
     var info=$('amMinfo'), tx=$('amTxWrap');
     if(!info||!tx) return;
-    var m=methods.filter(function(x){ return x.id===selGw; })[0];
+    var m=(methods||[]).filter(function(x){ return x.id===selGw; })[0];
     if(m&&m.type==='sms'&&m.number){
       var amt=curAmount();
       var html='<h4>'+escHtml(m.label||m.name)+'</h4>'
@@ -5829,6 +5855,7 @@ window.__submitOrder=function(viewId,productKey,sel,buy,toastFn){
   (function(){
     var box=$('amGw'); if(!box) return;
     box.addEventListener('click',function(e){
+      if(e.target.closest && e.target.closest('[data-gw-retry]')){ loadMethods(0); return; }
       var b=e.target.closest?e.target.closest('.am-gwcd'):null;
       if(!b) return;
       selGw=b.getAttribute('data-gw');
@@ -5960,14 +5987,24 @@ window.__submitOrder=function(viewId,productKey,sel,buy,toastFn){
   };
 
   var panel=$('accPanel');
+  function isAddMoneyHash(h){ return h==='#bfdbfe-money'||h==='#add-money'||h==='#addmoney'||h==='#99d7ee-money'; }
   function sync(){
+    if(location.hash==='#add-money'||location.hash==='#addmoney'||location.hash==='#99d7ee-money'){
+      location.hash='bfdbfe-money'; return; // canonical Add Money route
+    }
     if(location.hash==='#bfdbfe-money'){
-      panel.classList.remove('show'); panel.setAttribute('aria-hidden','true'); document.body.style.overflow='';
+      if(panel){ panel.classList.remove('show'); panel.setAttribute('aria-hidden','true'); }
+      document.body.style.overflow='';
       loadMethods();
       loadHist();
     }
   }
   window.addEventListener('hashchange',sync); sync();
+  // If the gateway box is still loading/errored when the user returns to
+  // the tab on Add Money, try again instead of leaving it stuck.
+  document.addEventListener('visibilitychange',function(){
+    if(!document.hidden && isAddMoneyHash(location.hash) && !methods.length) loadMethods(0);
+  });
 })();
 </script>
 
@@ -6116,7 +6153,11 @@ window.__submitOrder=function(viewId,productKey,sel,buy,toastFn){
 </script>
 <!-- FIRE support bot (rule-based, on-device, no external API) -->
 <style>
-#fireBotBtn{position:fixed;right:14px;bottom:calc(104px + env(safe-area-inset-bottom,0px));z-index:90;width:56px;height:56px;border-radius:50%;border:2px solid #ffb300;background:linear-gradient(135deg,#ff6a00,#e10600);color:#fff;font-size:26px;cursor:pointer;box-shadow:0 14px 30px -10px rgba(225,6,0,.8)}
+#fireBotBtn{position:fixed;right:14px;bottom:calc(104px + env(safe-area-inset-bottom,0px));z-index:90;width:56px;height:56px;border-radius:50%;border:2px solid #ffb300;background:linear-gradient(135deg,#ff6a00,#e10600);color:#fff;font-size:26px;cursor:pointer;box-shadow:0 14px 30px -10px rgba(225,6,0,.8);padding:0;overflow:hidden;display:grid;place-items:center;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+#fireBotBtn img{width:100%;height:100%;object-fit:cover;border-radius:50%;display:block;pointer-events:none}
+#fireBotBtn.dragging{transition:none;opacity:.92;transform:scale(1.06)}
+#fireBotBtn.snap{transition:left .22s ease,top .22s ease}
+#fireBot .fb-logo{width:36px;height:36px;border-radius:50%;object-fit:cover;flex-shrink:0;border:2px solid #ffb300}
 #fireBot{position:fixed;right:12px;bottom:calc(168px + env(safe-area-inset-bottom,0px));z-index:91;width:min(360px,calc(100vw - 24px));max-height:min(560px,calc(100dvh - 190px));display:none;flex-direction:column;background:#fff;border:2px solid #0b2a52;border-radius:22px;overflow:hidden;box-shadow:0 24px 50px -18px rgba(4,20,46,.55);font-size:14px}
 #fireBot.open{display:flex}
 #fireBot .fb-h{background:linear-gradient(120deg,#030b1f,#0b2a52);color:#fff;padding:13px 15px;display:flex;align-items:center;gap:10px}
@@ -6137,7 +6178,7 @@ window.__submitOrder=function(viewId,productKey,sel,buy,toastFn){
 </style>
 <button id="fireBotBtn" type="button" aria-label="Support bot">🔥</button>
 <section id="fireBot" aria-label="Support chat">
-  <div class="fb-h"><span style="font-size:24px">🔥</span><b><span id="fbName">Fire Bot</span><small>সাপোর্ট বট · সকাল ৮টা – রাত ১২টা</small></b><button class="fb-x" type="button" id="fbClose" aria-label="Close">×</button></div>
+  <div class="fb-h"><span id="fbHeadIcon" style="font-size:24px;line-height:1">🔥</span><b><span id="fbName">Fire Bot</span><small>সাপোর্ট বট · সকাল ৮টা – রাত ১২টা</small></b><button class="fb-x" type="button" id="fbClose" aria-label="Close">×</button></div>
   <div class="fb-msgs" id="fbMsgs"></div>
   <div class="fb-quick" id="fbQuick"></div>
   <div class="fb-in"><input id="fbInput" type="text" placeholder="প্রশ্ন লিখুন… যেমন: weekly দাম কত?" autocomplete="off"><button type="button" id="fbSend">পাঠান</button></div>
@@ -6148,6 +6189,92 @@ window.__submitOrder=function(viewId,productKey,sel,buy,toastFn){
   var btn=document.getElementById('fireBotBtn'), box=document.getElementById('fireBot'),
       msgs=document.getElementById('fbMsgs'), inp=document.getElementById('fbInput'), quick=document.getElementById('fbQuick');
   document.getElementById('fbName').textContent=name;
+  // Admin-set bot logo (window.__BOT.logo): round image in the floating
+  // button + chat header; falls back to the 🔥 emoji when unset/broken.
+  if(B.logo){
+    var bl=document.createElement('img'); bl.src=B.logo; bl.alt=name;
+    bl.onerror=function(){ if(bl.parentNode)bl.parentNode.removeChild(bl); btn.textContent='\uD83D\uDD25'; };
+    btn.textContent=''; btn.appendChild(bl);
+    var hi=document.getElementById('fbHeadIcon');
+    if(hi){ var hl=document.createElement('img'); hl.className='fb-logo'; hl.src=B.logo; hl.alt='';
+      hl.onerror=function(){ if(hl.parentNode)hl.parentNode.replaceChild(hi,hl); };
+      hi.parentNode.replaceChild(hl,hi); }
+  }
+  // ---- Draggable chat head (Messenger-style) ----
+  // Drag to move anywhere; release snaps to nearest left/right edge;
+  // position remembered in localStorage. A plain tap still opens chat.
+  var POS_KEY='fireBotPos';
+  function clampPos(x,y){
+    var w=btn.offsetWidth||56,h=btn.offsetHeight||56;
+    return {x:Math.max(4,Math.min(x,window.innerWidth-w-4)),
+            y:Math.max(4,Math.min(y,window.innerHeight-h-4))};
+  }
+  function placeBtn(x,y){
+    var p=clampPos(x,y);
+    btn.style.left=p.x+'px'; btn.style.top=p.y+'px';
+    btn.style.right='auto'; btn.style.bottom='auto';
+    return p;
+  }
+  function savePos(){
+    try{ var r=btn.getBoundingClientRect();
+      localStorage.setItem(POS_KEY,JSON.stringify({side:(r.left+r.width/2<window.innerWidth/2)?'left':'right',y:r.top}));
+    }catch(e){}
+  }
+  function restorePos(){
+    try{ var s=JSON.parse(localStorage.getItem(POS_KEY)||'null'); if(!s)return;
+      var w=btn.offsetWidth||56;
+      placeBtn(s.side==='left'?10:window.innerWidth-w-10, Number(s.y)||0);
+    }catch(e){}
+  }
+  restorePos();
+  window.addEventListener('resize',function(){
+    if(btn.style.left){ var r=btn.getBoundingClientRect(); placeBtn(r.left,r.top); }
+    if(box.classList.contains('open')) placePanel();
+  });
+  function placePanel(){
+    // Open the panel next to the button, clamped fully on screen.
+    var r=btn.getBoundingClientRect();
+    var pw=Math.min(360,window.innerWidth-24);
+    box.style.width=pw+'px';
+    var left=(r.left+r.width/2<window.innerWidth/2)?Math.max(8,r.left):Math.min(window.innerWidth-pw-8,r.right-pw);
+    left=Math.max(8,Math.min(left,window.innerWidth-pw-8));
+    box.style.left=left+'px'; box.style.right='auto';
+    var ph=box.offsetHeight||420;
+    var top=r.top-ph-10;
+    if(top<8) top=Math.min(r.bottom+10,window.innerHeight-ph-8);
+    box.style.top=Math.max(8,top)+'px'; box.style.bottom='auto';
+    box.style.maxHeight=Math.min(560,window.innerHeight-16)+'px';
+  }
+  var drag=null, suppressClick=false;
+  btn.addEventListener('pointerdown',function(e){
+    var r=btn.getBoundingClientRect();
+    drag={id:e.pointerId,sx:e.clientX,sy:e.clientY,ox:r.left,oy:r.top,moved:false};
+    try{btn.setPointerCapture(e.pointerId)}catch(err){}
+  });
+  btn.addEventListener('pointermove',function(e){
+    if(!drag||e.pointerId!==drag.id)return;
+    var dx=e.clientX-drag.sx, dy=e.clientY-drag.sy;
+    if(!drag.moved && Math.hypot(dx,dy)<8)return; // still a tap
+    if(!drag.moved){drag.moved=true;btn.classList.add('dragging');btn.classList.remove('snap');}
+    e.preventDefault();
+    placeBtn(drag.ox+dx,drag.oy+dy);
+    if(box.classList.contains('open'))placePanel();
+  });
+  function endDrag(e){
+    if(!drag||e.pointerId!==drag.id)return;
+    var wasDrag=drag.moved; drag=null;
+    btn.classList.remove('dragging');
+    if(wasDrag){
+      suppressClick=true; setTimeout(function(){suppressClick=false},350);
+      var r=btn.getBoundingClientRect(), w=r.width;
+      var snapX=(r.left+w/2<window.innerWidth/2)?10:window.innerWidth-w-10;
+      btn.classList.add('snap'); placeBtn(snapX,r.top);
+      setTimeout(function(){btn.classList.remove('snap');savePos();if(box.classList.contains('open'))placePanel();},240);
+      savePos();
+    }
+  }
+  btn.addEventListener('pointerup',endDrag);
+  btn.addEventListener('pointercancel',endDrag);
   var greeted=false, pendingReport=null;
   function add(text,who){
     var d=document.createElement('div');d.className='fb-m '+(who||'bot');d.textContent=text;
@@ -6247,7 +6374,9 @@ window.__submitOrder=function(viewId,productKey,sel,buy,toastFn){
     }
   }
   btn.onclick=function(){
+    if(suppressClick)return; // that was a drag, not a tap
     box.classList.toggle('open');
+    if(box.classList.contains('open'))placePanel();
     if(box.classList.contains('open')&&!greeted){
       greeted=true;
       add(B.welcome||('আসসালামু আলাইকুম! আমি '+name+' 🔥 দাম, অর্ডার, পেমেন্ট বা ডেলিভারি নিয়ে যেকোনো প্রশ্ন করুন।'));
