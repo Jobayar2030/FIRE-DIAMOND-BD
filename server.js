@@ -40,6 +40,18 @@ const GH_BRANCH = (process.env['FFX-BRANCH'] || process.env.FFX_BRANCH || 'fire-
 const GH_API = (process.env.GITHUB_API_URL || 'https://api.github.com').replace(/\/$/, '');
 const GH_DIR = 'fire-diamond-data';
 const USE_GH = !!GH_TOKEN;
+// ===== Durable data-save (encrypted blob, KS Pay-এর মতো) =====
+// FFX_G (GitHub token) না থাকলে admin edit/user/order/report Render-এর
+// ephemeral disk-এ হারিয়ে যায়। তাই পুরো data AES-256-GCM encrypt করে
+// anonymous Telegraph page-এ (chunk করে) রাখা হয়; restart-এ ফিরে আসে।
+// Env: FIRE_DATA_ID = "telegraphToken|manifestPagePath" (parent Render-এ বসাবে,
+// user-কে copy করতে হয় না)। Encryption key: FIRE_DATA_KEY (>=24 অক্ষর) থাকলে
+// সেটা, নাহলে existing FFX_PASS থেকে derive — তাই শুধু FIRE_DATA_ID-ই যথেষ্ট।
+// সতর্কতা: FIRE_DATA_KEY ছাড়া FFX_PASS বদলালে পুরনো blob আর decrypt হবে না
+// (তখন overwrite না করে fail-safe থামবে)। কোনো secret মান log হয় না।
+const FIRE_DATA_ID = (process.env.FIRE_DATA_ID || '').trim();
+const FIRE_DATA_KEY = (process.env.FIRE_DATA_KEY || '').trim();
+const FIRE_DATA_API = (process.env.FIRE_DATA_API || 'https://api.telegra.ph').trim().replace(/\/$/, '');
 
 const PORT = process.env.PORT || 3000;
 const ROOT_DIR = __dirname;
@@ -315,7 +327,7 @@ function loadUsers() {
     if (Array.isArray(j.users)) users = j.users.filter(function (u) { return u && typeof u.sub === 'string'; }).slice(0, 500);
   } catch (e) {}
 }
-function saveUsersLocal() {
+function saveUsersLocal() { scheduleBlobPush();
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
     fs.writeFileSync(USERS_FILE + '.tmp', JSON.stringify({ users: users }, null, 2));
@@ -368,7 +380,7 @@ function savePaymentsRemote() {
     enqueue(function () { return ghPut(GH_DIR + '/payments.json', Buffer.from(JSON.stringify({ payments: payments }, null, 2)), 'Update payments'); }).catch(function () {});
   }
 }
-function savePayments() { savePaymentsLocal(); savePaymentsRemote(); }
+function savePayments() { savePaymentsLocal(); savePaymentsRemote(); scheduleBlobPush(); }
 function findUserBySub(sub) {
   if (!sub) return null;
   return users.filter(function (x) { return x.sub === sub; })[0] || null;
@@ -417,7 +429,7 @@ function saveOrdersRemote() {
     enqueue(function () { return ghPut(GH_DIR + '/orders.json', Buffer.from(JSON.stringify({ orders: orders }, null, 2)), 'Update orders'); }).catch(function () {});
   }
 }
-function saveOrders() { saveOrdersLocal(); saveOrdersRemote(); }
+function saveOrders() { saveOrdersLocal(); saveOrdersRemote(); scheduleBlobPush(); }
 
 // ===== Support bot reports (bot cannot solve -> admin sees it) =====
 const SUPPORT_FILE = path.join(DATA_DIR, 'support-reports.json');
@@ -438,6 +450,7 @@ function saveSupportReports() {
   if (USE_GH && storage.ok) {
     enqueue(function () { return ghPut(GH_DIR + '/support-reports.json', Buffer.from(JSON.stringify({ reports: supportReports }, null, 2)), 'Update support reports'); }).catch(function () {});
   }
+  scheduleBlobPush();
 }
 
 
@@ -465,6 +478,7 @@ function saveSmsPayments() {
   if (USE_GH && storage.ok) {
     enqueue(function () { return ghPut(GH_DIR + '/sms-payments.json', Buffer.from(JSON.stringify({ claims: smsClaims, sms: smsInbox }, null, 2)), 'Update SMS payments'); }).catch(function () {});
   }
+  scheduleBlobPush();
 }
 
 // সংবেদনশীল ফিল্ড (পাসওয়ার্ড / ব্যাকআপ কোড) AES-256-GCM দিয়ে এনক্রিপ্ট করে রাখা হয়।
@@ -1061,6 +1075,7 @@ function saveFftSync() {
   if (USE_GH && typeof storage !== 'undefined' && storage.ok) {
     enqueue(function () { return ghPut(GH_DIR + '/fft-sync.json', Buffer.from(JSON.stringify(fftSync, null, 2)), 'Update FreFireTopup sync status'); }).catch(function () {});
   }
+  if (typeof scheduleBlobPush === 'function') scheduleBlobPush();
 }
 function fftSitePrice(apiPrice, name, staticPrice) {
   const floor = Math.max(FFT_PRICE_FLOOR[name] || 0, Number(staticPrice) || 0);
@@ -1765,7 +1780,7 @@ function creditPayment(v, sess) {
   return p;
 }
 
-const storage = { mode: USE_GH ? 'github' : 'local', ok: !USE_GH, error: null, repo: GH_REPO, branch: GH_BRANCH };
+const storage = { mode: USE_GH ? 'github' : (FIRE_DATA_ID ? 'blob' : 'local'), ok: !USE_GH && !FIRE_DATA_ID, error: null, repo: GH_REPO, branch: GH_BRANCH, lastPush: null };
 const shas = {};
 let chain = Promise.resolve();
 function enqueue(fn) { const run = chain.then(fn); chain = run.catch(function () {}); return run; }
@@ -1842,6 +1857,165 @@ async function ghDownload(p) {
   return Buffer.from(await r.arrayBuffer());
 }
 
+
+// ===== Encrypted blob data-save (FIRE_DATA_ID) =====
+const blobParts = FIRE_DATA_ID.split('|');
+const blobToken = blobParts[0] || '';
+const blobManifestPath = blobParts[1] || '';
+const blobKeyMaterial = FIRE_DATA_KEY.length >= 24 ? FIRE_DATA_KEY : (ADMIN_PASSWORD || '');
+const USE_BLOB = !USE_GH && !!blobToken && !!blobManifestPath && !!blobKeyMaterial && !(FIRE_DATA_KEY && FIRE_DATA_KEY.length < 24);
+let blobReady = false;      // remote load সফল (বা খালি নিশ্চিত) হলেই push allowed
+let blobBlocked = false;    // decrypt/manifest সমস্যা: কখনো overwrite নয়
+let blobTimer = null, blobPushing = false, blobDirty = false, blobChunkPaths = [];
+function blobKey() { return crypto.scryptSync(blobKeyMaterial, 'fire-diamond-data-v1', 32); }
+function blobEncrypt(plain) {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', blobKey(), iv);
+  const data = Buffer.concat([c.update(plain, 'utf8'), c.final()]);
+  return JSON.stringify({ v: 1, iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), data: data.toString('base64') });
+}
+function blobDecrypt(text) {
+  const o = JSON.parse(text);
+  const d = crypto.createDecipheriv('aes-256-gcm', blobKey(), Buffer.from(o.iv, 'base64'));
+  d.setAuthTag(Buffer.from(o.tag, 'base64'));
+  return Buffer.concat([d.update(Buffer.from(o.data, 'base64')), d.final()]).toString('utf8');
+}
+async function blobApi(method, apiPath, form) {
+  const r = await fetch(FIRE_DATA_API + apiPath, {
+    method: method,
+    headers: { 'User-Agent': 'FIRE-DIAMOND-BD/1.0' },
+    body: form ? new URLSearchParams(form) : undefined,
+    signal: AbortSignal.timeout(20000)
+  });
+  const j = await r.json().catch(function () { return null; });
+  if (!r.ok || !j || !j.ok) throw new Error('Data store সাড়া দেয়নি (' + r.status + ')');
+  return j.result;
+}
+function blobPageText(result) {
+  const c = result && Array.isArray(result.content) && result.content[0];
+  const ch = c && Array.isArray(c.children) ? c.children[0] : '';
+  return typeof ch === 'string' ? ch : '';
+}
+function blobSnapshot() {
+  const uploads = {};
+  uploadedFiles(config).forEach(function (n) {
+    try { uploads[n] = fs.readFileSync(path.join(UPLOAD_DIR, n)).toString('base64'); } catch (e) {}
+  });
+  return JSON.stringify({
+    v: 1, at: new Date().toISOString(), config: config, users: users, payments: payments,
+    orders: orders, supportReports: supportReports,
+    sms: { claims: smsClaims, sms: smsInbox }, fftSync: fftSync, uploads: uploads
+  });
+}
+async function pushBlob() {
+  if (!USE_BLOB || !blobReady || blobBlocked) return;
+  if (blobPushing) { blobDirty = true; return; }
+  blobPushing = true;
+  try {
+    const enc = blobEncrypt(blobSnapshot());
+    if (enc.length > 15 * 1024 * 1024) throw new Error('Data অনেক বড়, blob save হয়নি');
+    const chunks = [];
+    for (let i = 0; i < enc.length; i += 40000) chunks.push(enc.slice(i, i + 40000));
+    const paths = [];
+    for (let i = 0; i < chunks.length; i++) {
+      const content = JSON.stringify([{ tag: 'p', children: [chunks[i]] }]);
+      if (blobChunkPaths[i]) {
+        await blobApi('POST', '/editPage/' + encodeURIComponent(blobChunkPaths[i]),
+          { access_token: blobToken, title: 'FIRE Data', content: content, return_content: 'false' });
+        paths.push(blobChunkPaths[i]);
+      } else {
+        const res = await blobApi('POST', '/createPage',
+          { access_token: blobToken, title: 'FIRE Data', content: content, return_content: 'false' });
+        paths.push(res.path);
+      }
+    }
+    const manifest = JSON.stringify({ v: 1, app: 'fire-diamond', chunks: paths,
+      sha: crypto.createHash('sha256').update(enc).digest('hex'), at: new Date().toISOString() });
+    await blobApi('POST', '/editPage/' + encodeURIComponent(blobManifestPath),
+      { access_token: blobToken, title: 'FIRE Data', content: JSON.stringify([{ tag: 'p', children: [manifest] }]), return_content: 'false' });
+    blobChunkPaths = paths;
+    storage.ok = true; storage.error = null; storage.lastPush = new Date().toISOString();
+  } catch (e) {
+    storage.error = 'Data save হয়নি: ' + (e.message || e);
+    console.error('[data-save]', storage.error);
+  }
+  blobPushing = false;
+  if (blobDirty) { blobDirty = false; scheduleBlobPush(); }
+}
+function scheduleBlobPush() {
+  if (!USE_BLOB || !blobReady || blobBlocked) return;
+  clearTimeout(blobTimer);
+  blobTimer = setTimeout(pushBlob, 2500);
+  if (blobTimer.unref) blobTimer.unref();
+}
+async function loadBlob() {
+  // return: 'loaded' | 'empty' | 'blocked' | 'network'
+  let manifestText;
+  try {
+    manifestText = blobPageText(await blobApi('GET', '/getPage/' + encodeURIComponent(blobManifestPath) + '?return_content=true'));
+  } catch (e) { storage.error = 'Data store-এ যোগাযোগ হয়নি, আবার চেষ্টা হবে'; return 'network'; }
+  if (!manifestText.startsWith('{')) { blobReady = true; storage.ok = true; storage.error = null; return 'empty'; } // নতুন store: local data seed হবে
+  let manifest;
+  try { manifest = JSON.parse(manifestText); } catch (e) { manifest = null; }
+  if (!manifest || manifest.app !== 'fire-diamond' || !Array.isArray(manifest.chunks) || !manifest.chunks.length) {
+    blobBlocked = true;
+    storage.ok = false;
+    storage.error = 'Data store-এর manifest ঠিক নেই — overwrite বন্ধ রাখা হয়েছে';
+    return 'blocked';
+  }
+  let enc = '';
+  try {
+    for (const cp of manifest.chunks) {
+      enc += blobPageText(await blobApi('GET', '/getPage/' + encodeURIComponent(cp) + '?return_content=true'));
+    }
+  } catch (e) { storage.error = 'Data store-এ যোগাযোগ হয়নি, আবার চেষ্টা হবে'; return 'network'; }
+  if (manifest.sha && crypto.createHash('sha256').update(enc).digest('hex') !== manifest.sha) {
+    blobBlocked = true; storage.ok = false;
+    storage.error = 'Saved data মিলছে না (অর্ধেক save?) — overwrite বন্ধ রাখা হয়েছে';
+    return 'blocked';
+  }
+  let snap;
+  try { snap = JSON.parse(blobDecrypt(enc)); }
+  catch (e) {
+    blobBlocked = true; storage.ok = false;
+    storage.error = 'Saved data decrypt হয়নি (FFX_PASS/FIRE_DATA_KEY বদলেছে?) — overwrite বন্ধ রাখা হয়েছে';
+    console.error('[data-save]', storage.error);
+    return 'blocked';
+  }
+  try {
+    fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+    const ups = snap.uploads && typeof snap.uploads === 'object' ? snap.uploads : {};
+    Object.keys(ups).forEach(function (n) {
+      if (SAFE_FILE.test(n) && typeof ups[n] === 'string') {
+        fs.writeFileSync(path.join(UPLOAD_DIR, n), Buffer.from(ups[n], 'base64'));
+      }
+    });
+    if (snap.config) writeLocalConfig(snap.config);
+    const writeJson = function (file, obj) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      fs.writeFileSync(file + '.tmp', JSON.stringify(obj, null, 2));
+      fs.renameSync(file + '.tmp', file);
+    };
+    writeJson(USERS_FILE, { users: Array.isArray(snap.users) ? snap.users : [] });
+    writeJson(PAYMENTS_FILE, { payments: Array.isArray(snap.payments) ? snap.payments : [] });
+    writeJson(ORDERS_FILE, { orders: Array.isArray(snap.orders) ? snap.orders : [] });
+    writeJson(SUPPORT_FILE, { reports: Array.isArray(snap.supportReports) ? snap.supportReports : [] });
+    writeJson(SMS_FILE, snap.sms && typeof snap.sms === 'object' ? snap.sms : { claims: [], sms: [] });
+    if (snap.fftSync) writeJson(FFT_SYNC_FILE, snap.fftSync);
+    loadLocal(); loadUsers(); loadPayments(); loadOrders(); loadSupportReports(); loadSmsPayments();
+    fftSyncLoaded = false; loadFftSync();
+  } catch (e) {
+    blobBlocked = true; storage.ok = false;
+    storage.error = 'Saved data বসানো যায়নি — overwrite বন্ধ রাখা হয়েছে';
+    return 'blocked';
+  }
+  blobChunkPaths = manifest.chunks.slice();
+  blobReady = true;
+  storage.ok = true; storage.error = null;
+  console.log('[data-save] saved data ফিরে এসেছে');
+  return 'loaded';
+}
+
 let retryTimer = null;
 async function initStorage() {
   loadLocal();
@@ -1851,7 +2025,22 @@ async function initStorage() {
   loadSupportReports();
   loadSmsPayments();
   loadFftSync();
-  if (!USE_GH) { fftResumePolling(); vertexResumePolling(); fftEnsureSync(); return; }
+  if (!USE_GH) {
+    if (USE_BLOB) {
+      const r = await loadBlob();
+      if (r === 'empty') { scheduleBlobPush(); } // প্রথমবার: এখনকার local data seed
+      else if (r === 'network' && !retryTimer) {
+        retryTimer = setTimeout(function () { retryTimer = null; ready = initStorage(); }, 60000);
+        if (retryTimer.unref) retryTimer.unref();
+      }
+    } else if (FIRE_DATA_ID) {
+      storage.ok = false;
+      storage.error = FIRE_DATA_KEY && FIRE_DATA_KEY.length < 24
+        ? 'FIRE_DATA_KEY কমপক্ষে 24 অক্ষর দিন'
+        : 'FIRE_DATA_ID ঠিক ফরম্যাটে নেই (token|path) বা FFX_PASS/FIRE_DATA_KEY নেই';
+    }
+    fftResumePolling(); vertexResumePolling(); fftEnsureSync(); return;
+  }
   if (!GH_REPO) {
     storage.ok = false;
     storage.error = 'repo নাম পাওয়া যায়নি। Render Environment এ FFX-REPO = username/repo দিন';
@@ -1977,6 +2166,7 @@ async function commit(next, msg, add, del) {
   config = next;
   cfgVersion++;
   renderCache = null;
+  scheduleBlobPush();
   del.forEach(function (n) {
     removeUpload(n);
     if (USE_GH) enqueue(function () { return ghDelete(GH_DIR + '/uploads/' + n, 'Remove old image'); }).catch(function () {});
@@ -2477,8 +2667,8 @@ function currentView() {
     quickCustom: !!config.quick,
     paymentMethods: getPaymentMethods(),
     maxBanners: MAX_BANNERS,
-    storage: { mode: storage.mode, ok: storage.ok, error: storage.error, repo: storage.repo, branch: storage.branch },
-    persistent: USE_GH || !!process.env.DATA_DIR
+    storage: { mode: storage.mode, ok: storage.ok, error: storage.error, repo: storage.repo, branch: storage.branch, lastPush: storage.lastPush || null },
+    persistent: USE_GH || USE_BLOB || !!process.env.DATA_DIR
   };
 }
 
@@ -3698,5 +3888,5 @@ server.listen(PORT, '0.0.0.0', () => {
   if (!UDDOKTAPAY_API_KEY) console.log('⚠️  UddoktaPay পেমেন্ট সেট করা নেই — UDDOKTAPAY_API_KEY যোগ করুন');
   console.log(epsConfigured() ? ('EPS Live Payment: configured' + (EPS_SANDBOX ? ' (sandbox)' : '')) : '⚠️  EPS Live Payment এখনও চালু হয়নি — EPS_USERNAME/EPS_PASSWORD/EPS_MERCHANT_ID/EPS_STORE_ID/EPS_HASH_KEY যোগ করুন');
   console.log(ksPayConfigured() ? ('KS Pay: configured (' + KSPAY_BASE_URL + ')' + (KSPAY_WEBHOOK_SECRET ? '' : ' — ⚠️ KSPAY_WEBHOOK_SECRET নেই, webhook চলবে না')) : '⚠️  KS Pay এখনও চালু হয়নি — KSPAY_API_KEY ও KSPAY_WEBHOOK_SECRET যোগ করুন (SMS gateway fallback চলছে)');
-  console.log(USE_GH ? 'Storage: GitHub (' + (GH_REPO || '?') + ' @ ' + GH_BRANCH + ')' : 'Storage: লোকাল (FFX-G সেট করা নেই)');
+  console.log(USE_GH ? 'Storage: GitHub (' + (GH_REPO || '?') + ' @ ' + GH_BRANCH + ')' : (USE_BLOB ? 'Storage: encrypted blob (FIRE_DATA_ID)' : 'Storage: লোকাল (FFX-G/FIRE_DATA_ID সেট করা নেই — restart-এ data হারাতে পারে)'));
 });
