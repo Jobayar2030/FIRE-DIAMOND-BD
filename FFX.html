@@ -11,6 +11,7 @@
 <link rel="icon" type="image/jpeg" href="Main logo.jpg">
 <link rel="shortcut icon" href="Main logo.jpg">
 <link rel="apple-touch-icon" href="/icon-512.jpg">
+<link rel="preload" as="image" href="Banner 1.jpg" fetchpriority="high">
 <meta property="og:image" content="Main logo.jpg">
 <title>FIRE DIAMOND BD</title>
 <script>
@@ -87,11 +88,12 @@ function syncAccountLinks() {
 
 window.syncAccountLinks = syncAccountLinks;
 
-// Dynamically inject account.js with unique cache-busting timestamp
+// Dynamically inject account.js (cached by browser via ETag)
 (function() {
-  var buster = Date.now() + '_' + Math.floor(Math.random() * 1000000);
   var s = document.createElement('script');
-  s.src = (location.protocol.indexOf('http') === 0) ? 'account.js?v=' + buster : 'account.js';
+  // No timestamp cache-buster: account.js is served with Cache-Control +
+  // ETag, so repeat visits reuse the cached copy instead of re-downloading.
+  s.src = 'account.js';
   s.async = false;
   s.onload = function() {
     if (typeof syncAccountLinks === 'function') syncAccountLinks();
@@ -3884,17 +3886,12 @@ document.addEventListener('DOMContentLoaded', syncAccountLinks);
 // Instant Live Fetch with strict no-cache headers to bypass browser and CDN cache
 function fetchFreshAccountConfig() {
   if (window.location.protocol.indexOf('http') !== 0) return;
-  var buster = Date.now() + '_' + Math.floor(Math.random() * 1000000);
-  var url = 'account.js?v=' + buster + '&_t=' + Math.random();
-  fetch(url, {
-    method: 'GET',
-    cache: 'no-store',
-    headers: {
-      'Cache-Control': 'no-cache, no-store, must-revalidate',
-      'Pragma': 'no-cache',
-      'Expires': '0'
-    }
-  }).then(function(res){
+  // Head script already loads account.js; only refetch if it failed, once,
+  // and let the browser cache/ETag answer instead of no-store every visit.
+  if (typeof website_name !== 'undefined' && typeof notification_text !== 'undefined') return;
+  if (window.__acctCfgFetched) return;
+  window.__acctCfgFetched = true;
+  fetch('account.js', { method: 'GET' }).then(function(res){
     if (!res.ok) return '';
     return res.text();
   }).then(function(txt){
