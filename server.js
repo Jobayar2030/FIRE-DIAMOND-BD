@@ -30,7 +30,7 @@ const EPS_API_BASE = (process.env.EPS_API_BASE_URL || (EPS_SANDBOX ? 'https://sa
 const KSPAY_BASE_URL = (process.env.KSPAY_BASE_URL || 'https://ks-pay.onrender.com').trim().replace(/\/$/, '');
 const KSPAY_API_KEY = (process.env.KSPAY_API_KEY || '').trim();
 const KSPAY_WEBHOOK_SECRET = (process.env.KSPAY_WEBHOOK_SECRET || '').trim();
-const SITE_URL = (process.env.SITE_URL || 'https://fire-diamond-bd.onrender.com').trim().replace(/\/$/, ''); // Fire Diamond: আসল ডোমেইন হলে SITE_URL env বদলান
+const SITE_URL = ((process.env.SITE_URL || 'https://firediamondbd.bond').trim().replace(/\/$/, '').includes('onrender.com') ? 'https://firediamondbd.bond' : (process.env.SITE_URL || 'https://firediamondbd.bond').trim().replace(/\/$/, '')); // canonical custom domain
 const AM_MIN = 10;
 const AM_MAX = 100000;
 
@@ -2238,6 +2238,19 @@ function sendSitemap(req, res) {
     '</urlset>\n');
 }
 
+function sendLlms(req, res) {
+  sendSeoText(req, res, 'text/plain; charset=utf-8',
+    '# FIRE DIAMOND BD\n\n' +
+    '> Free Fire diamond top up Bangladesh — UID topup, weekly/monthly, UniPin, TikTok coin, IMO diamonds.\n\n' +
+    '## Site\n' +
+    '- Homepage: ' + SITE_URL + '/\n' +
+    '- Sitemap: ' + SITE_URL + '/sitemap.xml\n\n' +
+    '## Services\n' +
+    '- Free Fire UID Topup BD, Weekly/Monthly, Level Up Pass\n' +
+    '- UniPin, TikTok Coin, IMO Diamonds, PUBG, COD, FC Mobile\n' +
+    '- Payment: bKash/Nagad/Rocket/Upay via KS Pay Auto Payment\n');
+}
+
 function getHomePage(cb) {
   const file = path.join(ROOT_DIR, 'FFX.html');
   fs.stat(file, function (err, st) {
@@ -3510,6 +3523,10 @@ function handle(req, res) {
 
   if (pathname === '/sitemap.xml') {
     return sendSitemap(req, res);
+  }
+
+  if (pathname === '/llms.txt') {
+    return sendLlms(req, res);
   }
 
   if (pathname === '/auth/google') {
