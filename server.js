@@ -48,7 +48,7 @@ const ADMIN_PASSWORD = process.env['FFX-PASS'] || process.env.FFX_PASS || '';
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT_DIR, 'data'));
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
-const SESSION_MS = 30 * 24 * 60 * 60 * 1000; // login stays 30 days, refreshed on visit
+const SESSION_MS = 365 * 24 * 60 * 60 * 1000; // login stays 1 year, refreshed on visit
 const MAX_UPLOAD_BYTES = 3 * 1024 * 1024;
 
 const MIME_TYPES = {
@@ -2997,7 +2997,7 @@ async function handleApi(req, res, pathname) {
       if (users.length > 500) users.length = 500;
       saveUsersLocal();
       saveUsersRemote();
-      const s = makeUserSession({ sub: u.sub, name: u.name, email: u.email, picture: '' }, body.remember ? 7 * 24 * 60 * 60 * 1000 : SESSION_MS);
+      const s = makeUserSession({ sub: u.sub, name: u.name, email: u.email, picture: '' }, SESSION_MS);
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Set-Cookie': userCookie(req, s.sess, s.maxAge) });
       return res.end(JSON.stringify({ ok: true, user: { name: u.name, email: u.email, picture: '' } }));
     }
@@ -3016,7 +3016,7 @@ async function handleApi(req, res, pathname) {
       u.logins = (u.logins || 0) + 1;
       saveUsersLocal();
       saveUsersRemote();
-      const s = makeUserSession({ sub: u.sub, name: u.name, email: u.email, picture: u.picture || '' }, body.remember ? 7 * 24 * 60 * 60 * 1000 : SESSION_MS);
+      const s = makeUserSession({ sub: u.sub, name: u.name, email: u.email, picture: u.picture || '' }, SESSION_MS);
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Set-Cookie': userCookie(req, s.sess, s.maxAge) });
       return res.end(JSON.stringify({ ok: true, user: { name: u.name, email: u.email, picture: u.picture || '' } }));
     }
