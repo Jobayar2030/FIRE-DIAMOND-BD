@@ -3719,6 +3719,12 @@ function handle(req, res) {
     return sendLlms(req, res);
   }
 
+  // IndexNow key (Bing/Yandex indexing, public by design)
+  if (pathname === '/d9a14930dbb28524bfab9f400cae8cfb.txt') {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=86400' });
+    return res.end('d9a14930dbb28524bfab9f400cae8cfb');
+  }
+
   if (pathname === '/auth/google') {
     if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
