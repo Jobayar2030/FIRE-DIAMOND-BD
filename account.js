@@ -1,7 +1,7 @@
 // =======================================================
 // WEBSITE NAME (NICKNAME)
 // =======================================================
-var website_name = "FIRE DIAMOND BD";
+var website_name = "FireDiamondBD";
 
 // =======================================================
 // TELEGRAM CHANNEL LINK

@@ -1408,10 +1408,10 @@ async function epsInitialize(rec, sess, req, productName) {
     ValueA: rec.purpose || '', ValueB: rec.order_id || '', ValueC: '', ValueD: '',
     ShippingMethod: 'NO',
     NoOfItem: '1',
-    ProductName: productName || 'FIRE DIAMOND BD',
+    ProductName: productName || 'FireDiamondBD',
     ProductProfile: 'general',
     ProductCategory: 'Game Top Up',
-    ProductList: [{ ProductName: productName || 'FIRE DIAMOND BD', NoOfItem: '1', ProductProfile: 'general', ProductCategory: 'Game Top Up', ProductPrice: String(rec.amount) }]
+    ProductList: [{ ProductName: productName || 'FireDiamondBD', NoOfItem: '1', ProductProfile: 'general', ProductCategory: 'Game Top Up', ProductPrice: String(rec.amount) }]
   };
   const j = await epsFetch('POST', '/v1/EPSEngine/InitializeEPS', payload,
     { 'x-hash': epsHash(mtid), 'Authorization': 'Bearer ' + token });
@@ -2256,6 +2256,7 @@ function applyProducts(html) {
 
 function applyTexts(html, inj) {
   const T = config.texts || {};
+  if (T.siteName === 'FIRE DIAMOND BD') T.siteName = 'FireDiamondBD';
   if (T.siteName) {
     const v = esc(T.siteName);
     html = html.split('<title>Nickname</title>').join('<title>' + v + '</title>')
@@ -2317,12 +2318,12 @@ function applySiteConfig(html) {
   return html;
 }
 
-// ===== SEO / Google indexing (FIRE DIAMOND BD) =====
+// ===== SEO / Google indexing (FireDiamondBD) =====
 // Fixed search title/meta, applied on every homepage render regardless of
 // the admin siteName. The visible site name/logo in the page body (set by
 // applyTexts from admin config) is intentionally left unchanged.
-const SEO_TITLE = 'FIRE DIAMOND BD – Free Fire Diamond Top Up BD';
-const SEO_DESC = 'Free Fire diamond top up Bangladesh — UID topup, weekly/monthly, UniPin, TikTok coin, IMO diamonds at FIRE DIAMOND BD. বিকাশ/নগদ পেমেন্ট, দ্রুত ডেলিভারি।';
+const SEO_TITLE = 'FireDiamondBD – Free Fire Diamond Top Up BD';
+const SEO_DESC = 'Free Fire diamond top up Bangladesh — UID topup, weekly/monthly, UniPin, TikTok coin, IMO diamonds at FireDiamondBD. বিকাশ/নগদ পেমেন্ট, দ্রুত ডেলিভারি।';
 function seoLogoUrl() {
   return (config.logo && SAFE_FILE.test(config.logo))
     ? SITE_URL + '/uploads/' + config.logo
@@ -2342,13 +2343,13 @@ function applySeo(html) {
     '@graph': [
       {
         '@type': 'WebSite',
-        name: 'FIRE DIAMOND BD',
+        name: 'FireDiamondBD',
         alternateName: 'firediamondbd',
         url: SITE_URL + '/'
       },
       {
         '@type': 'Organization',
-        name: 'FIRE DIAMOND BD',
+        name: 'FireDiamondBD',
         alternateName: 'firediamondbd',
         url: SITE_URL + '/',
         logo: logo
@@ -2365,7 +2366,7 @@ function applySeo(html) {
     // 512x512 app icon for search/tab only; visible header logo unchanged.
     '<link rel="icon" type="image/jpeg" sizes="512x512" href="' + SITE_URL + '/icon-512.jpg">',
     '<meta property="og:type" content="website">',
-    '<meta property="og:site_name" content="FIRE DIAMOND BD">',
+    '<meta property="og:site_name" content="FireDiamondBD">',
     '<meta property="og:title" content="' + esc(SEO_TITLE) + '">',
     '<meta property="og:description" content="' + esc(SEO_DESC) + '">',
     '<meta property="og:url" content="' + SITE_URL + '/">',
@@ -2430,7 +2431,7 @@ function sendSitemap(req, res) {
 
 function sendLlms(req, res) {
   sendSeoText(req, res, 'text/plain; charset=utf-8',
-    '# FIRE DIAMOND BD\n\n' +
+    '# FireDiamondBD\n\n' +
     '> Free Fire diamond top up Bangladesh — UID topup, weekly/monthly, UniPin, TikTok coin, IMO diamonds.\n\n' +
     '## Site\n' +
     '- Homepage: ' + SITE_URL + '/\n' +
@@ -2916,14 +2917,14 @@ async function handleApi(req, res, pathname) {
       const body = await readJson(req, 4096);
       const purpose = body.purpose === 'order' ? 'order' : 'add_money';
       let amount = Math.round(Number(body.amount));
-      let orderId = '', productName = 'FIRE DIAMOND BD Add Money', customerPhone = '';
+      let orderId = '', productName = 'FireDiamondBD Add Money', customerPhone = '';
       if (purpose === 'order') {
         orderId = String(body.order_id || '').trim();
         const o = orders.filter(function (x) { return x.id === orderId && x.sub === sess.sub; })[0];
         if (!o) return sendJson(res, 404, { error: 'অর্ডার পাওয়া যায়নি' });
         if (o.status !== 'AWAITING_PAYMENT') return sendJson(res, 400, { error: 'এই অর্ডারের পেমেন্ট আর বাকি নেই' });
         amount = Math.round(Number(o.price) || 0);
-        productName = (o.product || 'FIRE DIAMOND BD') + ' ' + (o.package || '');
+        productName = (o.product || 'FireDiamondBD') + ' ' + (o.package || '');
         const pf = (o.fields || []).filter(function (f) { return /phone|whatsapp|mobile|নম্বর/i.test(String(f.id || '') + ' ' + String(f.label || '')) && f.value; })[0];
         if (pf) customerPhone = normPhone(pf.value) || '';
       } else if (!Number.isFinite(amount) || amount < AM_MIN || amount > AM_MAX) {
@@ -3676,9 +3677,9 @@ function handle(req, res) {
   if (pathname === '/manifest.webmanifest') {
     res.writeHead(200, { 'Content-Type': 'application/manifest+json; charset=utf-8', 'Cache-Control': 'public, max-age=86400' });
     return res.end(JSON.stringify({
-      name: 'FIRE DIAMOND BD',
-      short_name: 'FIRE DIAMOND BD',
-      description: 'Free Fire diamond top up Bangladesh - FIRE DIAMOND BD',
+      name: 'FireDiamondBD',
+      short_name: 'FireDiamondBD',
+      description: 'Free Fire diamond top up Bangladesh - FireDiamondBD',
       start_url: '/',
       scope: '/',
       display: 'standalone',
