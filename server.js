@@ -347,6 +347,7 @@ function recordUser(info) {
     users.unshift({ sub: info.sub, name: info.name || '', email: info.email || '', picture: info.picture || '', firstSeen: now, lastSeen: now, logins: 1 });
     if (users.length > 500) users.length = 500;
   }
+  mergeDuplicateUsers(); // stub/duplicate record-এর আটকানো balance আসল account-এ
   saveUsersLocal();
   if (USE_GH && storage.ok) {
     enqueue(function () { return ghPut(GH_DIR + '/users.json', Buffer.from(JSON.stringify({ users: users }, null, 2)), 'Update users'); }).catch(function () {});
@@ -381,13 +382,64 @@ function savePaymentsRemote() {
   }
 }
 function savePayments() { savePaymentsLocal(); savePaymentsRemote(); scheduleBlobPush(); }
+// একই email-এ একাধিক user record থাকতে পারে (আসল account + data হারিয়ে
+// credit-এর জন্য বানানো stub, বা Google + username account)। টাকা যাতে ভুল
+// record-এ আটকে না থাকে, সব lookup একটাই canonical account record ফেরত
+// দেয়: password account > username > Google sub > stub। Duplicate record-এর
+// balance canonical-এ merge হয়ে যায় (একবারই, অন্যটা 0 হয়ে থাকে)।
+function userScore(u) {
+  let s = 0;
+  if (u.passHash) s += 8;
+  if (u.username) s += 4;
+  if (u.sub) s += 2;
+  if ((u.logins || 0) > 0) s += 1;
+  return s;
+}
+function canonicalOf(list) {
+  if (!list.length) return null;
+  return list.slice().sort(function (a, b) {
+    const d = userScore(b) - userScore(a);
+    if (d) return d;
+    return (a.firstSeen || 0) - (b.firstSeen || 0);
+  })[0];
+}
+function mergeDuplicateUsers() {
+  let moved = 0;
+  const groups = {};
+  users.forEach(function (u) {
+    const em = (u.email || '').trim().toLowerCase();
+    if (em) (groups['e:' + em] = groups['e:' + em] || []).push(u);
+    if (u.sub) (groups['s:' + u.sub] = groups['s:' + u.sub] || []).push(u);
+  });
+  Object.keys(groups).forEach(function (k) {
+    const list = groups[k];
+    if (list.length < 2) return;
+    const canon = canonicalOf(list);
+    list.forEach(function (u) {
+      if (u === canon) return;
+      const bal = userBalance(u);
+      if (bal > 0) {
+        canon.balance = Math.round((userBalance(canon) + bal) * 100) / 100;
+        u.balance = 0;
+        moved = Math.round((moved + bal) * 100) / 100;
+      }
+      if (!u.mergedInto) { u.mergedInto = canon.sub || canon.email || ''; u.mergedAt = Date.now(); }
+    });
+  });
+  if (moved > 0) { saveUsersLocal(); saveUsersRemote(); scheduleBlobPush(300); }
+  return moved;
+}
 function findUserBySub(sub) {
   if (!sub) return null;
-  return users.filter(function (x) { return x.sub === sub; })[0] || null;
+  mergeDuplicateUsers();
+  const u = users.filter(function (x) { return x.sub === sub; })[0] || null;
+  if (u && u.email) return canonicalOf(users.filter(function (x) { return (x.email || '').toLowerCase() === u.email.toLowerCase(); })) || u;
+  return u;
 }
 function findUserByEmail(email) {
   if (!email) return null;
-  return users.filter(function (x) { return (x.email || '').toLowerCase() === String(email).toLowerCase(); })[0] || null;
+  mergeDuplicateUsers();
+  return canonicalOf(users.filter(function (x) { return (x.email || '').toLowerCase() === String(email).toLowerCase(); }));
 }
 // Session user: sub দিয়ে না পেলে email দিয়ে খোঁজা (data হারিয়ে credit-এর
 // জন্য email-only stub তৈরি হলে balance যাতে সাথে সাথে দেখা যায়)।
@@ -412,7 +464,7 @@ function publicPayment(p) {
     source: p.source || 'uddoktapay', sender_number: p.sender_number || '',
     purpose: p.purpose || '', order_id: p.order_id || '',
     status: p.status || 'PENDING', date: p.date || 0,
-    name: p.name || '', email: p.email || ''
+    name: p.name || '', email: p.email || '', recredited: !!p.recredited_at
   };
 }
 
@@ -1608,7 +1660,10 @@ function newKsPayRef(purpose, orderId) {
 // Completed KS Pay পেমেন্ট প্রয়োগ — Add Money ওয়ালেট ক্রেডিট, Instant Pay অর্ডার PROCESSING। Idempotent।
 function applyKsPayPayment(rec, v) {
   if (!rec) return { ok: false };
-  if (rec.status === 'COMPLETED') return { ok: true, already: true };
+  if (rec.status === 'COMPLETED') {
+    const u0 = findUserBySub(rec.sub) || findUserByEmail(rec.email);
+    return { ok: true, already: true, balance: userBalance(u0) };
+  }
   const amt = Number(v && v.amount);
   if (!Number.isFinite(amt) || Math.round(amt * 100) !== Math.round(Number(rec.amount) * 100)) {
     console.log('[KS Pay] amount mismatch for ' + rec.invoice_id);
@@ -1649,6 +1704,7 @@ function applyKsPayPayment(rec, v) {
   u.balance = Math.round((userBalance(u) + Number(rec.amount)) * 100) / 100;
   saveUsersLocal(); saveUsersRemote();
   rec.status = 'COMPLETED'; rec.transaction_id = tx;
+  rec.credited_to = u.sub || u.email || ''; rec.credited_at = Date.now();
   rec.sender_number = String((v && v.sender_number) || rec.sender_number || '');
   rec.ks_method = String((v && v.payment_method) || '');
   savePayments();
@@ -1686,7 +1742,10 @@ async function ensureKsPayRec(invoiceId) {
     method: 'KS Pay', method_id: 'kspay', source: 'kspay',
     sender_number: String(v.sender_number || ''), status: 'PENDING', date: Date.now(),
     purpose: purpose, order_id: orderId, ks_order_ref: ref, customer_phone: '',
-    sub: '', email: String(v.customer_email || ''), name: String(v.customer_name || '') };
+    // customer_email দিয়ে আসল account মিললে তার sub-ই বসাও, যাতে credit
+    // আর wallet balance একই record-এ থাকে (stub-এ আটকে না যায়)।
+    sub: (function () { const cu = findUserByEmail(String(v.customer_email || '')); return cu ? (cu.sub || '') : ''; })(),
+    email: String(v.customer_email || ''), name: String(v.customer_name || '') };
   payments.unshift(rec);
   if (payments.length > 1000) payments.length = 1000;
   savePayments();
@@ -3515,11 +3574,24 @@ async function handleApi(req, res, pathname) {
       if (!/^[a-zA-Z0-9_.\-]{3,20}$/.test(username)) return sendJson(res, 400, { error: 'ইউজারনেম ৩-২০ অক্ষরের হতে হবে (অক্ষর, সংখ্যা, _ . -)' });
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return sendJson(res, 400, { error: 'সঠিক ইমেইল দিন' });
       if (password.length < 6) return sendJson(res, 400, { error: 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে' });
-      if (users.some(function (x) { return (x.email || '').toLowerCase() === email; })) return sendJson(res, 400, { error: 'এই ইমেইল দিয়ে অ্যাকাউন্ট already আছে। লগইন করুন।' });
-      if (users.some(function (x) { return (x.username || '').toLowerCase() === username.toLowerCase(); })) return sendJson(res, 400, { error: 'এই ইউজারনেমটি নেওয়া হয়ে গেছে। অন্য একটা দিন।' });
+      const emailMatches = users.filter(function (x) { return (x.email || '').toLowerCase() === email; });
+      // শুধু অস্থায়ী stub record থাকলে (account হারিয়ে credit-এর জন্য তৈরি)
+      // signup-এ সেটাই আসল account হয়ে balance ধরে রাখবে, আটকে যাবে না।
+      const stubOnly = emailMatches.length && !emailMatches.some(function (x) { return x.passHash || (x.sub && x.sub.indexOf('pw:') !== 0); });
+      if (emailMatches.length && !stubOnly) return sendJson(res, 400, { error: 'এই ইমেইল দিয়ে অ্যাকাউন্ট already আছে। লগইন করুন।' });
+      if (users.some(function (x) { return (x.username || '').toLowerCase() === username.toLowerCase() && x.passHash; })) return sendJson(res, 400, { error: 'এই ইউজারনেমটি নেওয়া হয়ে গেছে। অন্য একটা দিন।' });
       const salt = newSalt();
-      const u = { sub: 'pw:' + username.toLowerCase(), username: username, email: email, name: username, picture: '', passHash: hashPassword(password, salt), salt: salt, method: 'password', firstSeen: Date.now(), lastSeen: Date.now(), logins: 1, balance: 0 };
-      users.unshift(u);
+      let u;
+      if (stubOnly) {
+        u = canonicalOf(emailMatches);
+        u.sub = 'pw:' + username.toLowerCase(); u.username = username; u.name = u.name || username;
+        u.passHash = hashPassword(password, salt); u.salt = salt; u.method = 'password';
+        u.lastSeen = Date.now(); u.logins = (u.logins || 0) + 1; delete u.mergedInto;
+        mergeDuplicateUsers();
+      } else {
+        u = { sub: 'pw:' + username.toLowerCase(), username: username, email: email, name: username, picture: '', passHash: hashPassword(password, salt), salt: salt, method: 'password', firstSeen: Date.now(), lastSeen: Date.now(), logins: 1, balance: 0 };
+      }
+      if (!stubOnly) users.unshift(u);
       if (users.length > 500) users.length = 500;
       saveUsersLocal();
       saveUsersRemote();
@@ -3532,7 +3604,9 @@ async function handleApi(req, res, pathname) {
       const body = await readJson(req, 4096);
       const login = String(body.login || '').trim().toLowerCase();
       const password = String(body.password || '');
-      const u = users.filter(function (x) { return (x.email || '').toLowerCase() === login || (x.username || '').toLowerCase() === login; })[0];
+      // একই email-এ stub/duplicate থাকলেও password-ওয়ালা আসল account-টাই নাও
+      const u = users.filter(function (x) { return (x.email || '').toLowerCase() === login || (x.username || '').toLowerCase() === login; })
+        .sort(function (a, b) { return userScore(b) - userScore(a); })[0];
       let ok = false;
       if (u && u.passHash && u.salt) {
         try { ok = safeEq(hashPassword(password, u.salt), u.passHash); } catch (e) { ok = false; }
@@ -3584,7 +3658,48 @@ async function handleApi(req, res, pathname) {
     }
 
     if (req.method === 'GET' && pathname === '/api/admin/users') {
-      return sendJson(res, 200, { users: users.map(function (u) { return { name: u.name, email: u.email, picture: u.picture, firstSeen: u.firstSeen, lastSeen: u.lastSeen, logins: u.logins }; }) });
+      mergeDuplicateUsers();
+      return sendJson(res, 200, { users: users.map(function (u) { return { name: u.name, email: u.email, username: u.username || '', picture: u.picture, firstSeen: u.firstSeen, lastSeen: u.lastSeen, logins: u.logins, balance: userBalance(u), kind: u.passHash ? 'password' : (u.sub ? 'google' : 'stub'), merged: !!u.mergedInto }; }) });
+    }
+
+    // আটকানো balance অন্য account record-এ সরানো (Google account-এর টাকা
+    // username account-এ আনা ইত্যাদি)। একবার সরালে source 0, double হয় না।
+    if (req.method === 'POST' && pathname === '/api/admin/users/merge') {
+      const body = await readJson(req, 4096);
+      const fromEmail = String(body.from_email || '').trim().toLowerCase();
+      const toEmail = String(body.to_email || '').trim().toLowerCase();
+      if (!fromEmail || !toEmail) return sendJson(res, 400, { error: 'দুইটা email-ই দিন' });
+      mergeDuplicateUsers();
+      const from = canonicalOf(users.filter(function (x) { return (x.email || '').toLowerCase() === fromEmail; }));
+      const to = canonicalOf(users.filter(function (x) { return (x.email || '').toLowerCase() === toEmail; }));
+      if (!from) return sendJson(res, 404, { error: 'যেখান থেকে টাকা আনবেন সেই account পাওয়া যায়নি' });
+      if (!to) return sendJson(res, 404, { error: 'যে account-এ টাকা যাবে সেটা পাওয়া যায়নি' });
+      if (from === to) return sendJson(res, 400, { error: 'একই account — সরানোর কিছু নেই' });
+      const bal = userBalance(from);
+      if (bal <= 0) return sendJson(res, 400, { error: 'ওই account-এ সরানোর মতো balance নেই' });
+      to.balance = Math.round((userBalance(to) + bal) * 100) / 100;
+      from.balance = 0; from.mergedInto = to.sub || to.email || ''; from.mergedAt = Date.now();
+      saveUsersLocal(); saveUsersRemote(); scheduleBlobPush(300);
+      return sendJson(res, 200, { ok: true, moved: bal, balance: to.balance });
+    }
+
+    // COMPLETED payment-এর টাকা wallet-এ না পৌঁছালে (restart-এ balance
+    // হারানো ইত্যাদি) admin নিশ্চিত করে একবারই আবার credit। Marker থাকলে
+    // দ্বিতীয়বার হয় না।
+    if (req.method === 'POST' && pathname === '/api/admin/payments/recredit') {
+      const body = await readJson(req, 4096);
+      if (!body || body.confirm !== true) return sendJson(res, 400, { error: 'নিশ্চিত করে আবার credit করুন' });
+      const inv = String(body.invoice_id || '');
+      const p = payments.filter(function (x) { return x.invoice_id === inv; })[0];
+      if (!p) return sendJson(res, 404, { error: 'পেমেন্ট পাওয়া যায়নি — Approve চাপলে KS Pay থেকে আবার তৈরি হয়ে credit হবে' });
+      if (p.status !== 'COMPLETED') return sendJson(res, 400, { error: 'পেমেন্ট completed না — আগে Approve করুন' });
+      if (p.recredited_at) return sendJson(res, 400, { error: 'এই পেমেন্ট আগেই আবার credit করা হয়েছে' });
+      const u = findUserBySub(p.sub) || findUserByEmail(p.email);
+      if (!u) return sendJson(res, 400, { error: 'ইউজার account পাওয়া যায়নি' });
+      u.balance = Math.round((userBalance(u) + (Number(p.amount) || 0)) * 100) / 100;
+      p.recredited_at = Date.now(); p.credited_to = u.sub || u.email || '';
+      saveUsersLocal(); saveUsersRemote(); savePayments(); scheduleBlobPush(300);
+      return sendJson(res, 200, { ok: true, credited: Number(p.amount) || 0, balance: u.balance });
     }
 
     if (req.method === 'GET' && pathname === '/api/admin/payments') {

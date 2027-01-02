@@ -582,8 +582,21 @@ async function renderUsers(root){
     if(!us.length){list.innerHTML='<p class="u-empty">এখনো কেউ Google দিয়ে লগইন করেনি।</p>';return}
     list.innerHTML='<div class="u-total">মোট ইউজার: <b>'+us.length+'</b></div>'+us.map(function(u){
       var av=u.picture?'<img src="'+esc(u.picture)+'" alt="" loading="lazy" decoding="async">':icon('user');
-      return '<div class="u-row"><span class="u-av">'+av+'</span><span class="u-inf"><b>'+esc(u.name||'—')+'</b><small>'+esc(u.email||'')+'</small><small>প্রথম লগইন: '+fmtTs(u.firstSeen)+' · শেষ লগইন: '+fmtTs(u.lastSeen)+'</small></span><span class="rn">'+(u.logins||1)+' বার</span></div>';
-    }).join('')+'<p class="u-note">Add Money পেমেন্ট দেখতে Payments সেকশন দেখুন।</p>';
+      var kind=u.kind==='password'?'Username account':u.kind==='google'?'Google account':'অস্থায়ী record';
+      var act=(Number(u.balance)>0)?'<div class="u-act"><button type="button" class="btn sm" data-merge="'+esc(u.email||'')+'">আটকানো টাকা অন্য account-এ আনুন</button></div>':'';
+      return '<div class="u-row"><span class="u-av">'+av+'</span><span class="u-inf"><b>'+esc(u.name||'—')+'</b><small>'+esc(u.email||'')+' · '+kind+'</small><small>Wallet: <b>৳ '+esc(u.balance||0)+'</b> · প্রথম লগইন: '+fmtTs(u.firstSeen)+' · শেষ লগইন: '+fmtTs(u.lastSeen)+'</small></span><span class="rn">'+(u.logins||1)+' বার</span></div>'+act;
+    }).join('')+'<p class="u-note">কারো wallet টাকা অন্য account record-এ আটকে থাকলে ওই record-এর নিচের button চেপে আসল account-এর email দিন। Add Money পেমেন্ট দেখতে Payments সেকশন দেখুন।</p>';
+    list.querySelectorAll('[data-merge]').forEach(function(b){
+      b.onclick=async function(){
+        var from=b.getAttribute('data-merge');
+        var to=window.prompt('টাকা কোন account-এ যাবে? ওই account-এর email লিখুন:',from);
+        if(!to)return;
+        if(!window.confirm(from+' থেকে সব wallet balance '+to+' account-এ সরানো হবে। ঠিক আছে?'))return;
+        b.disabled=true;
+        try{var r=await api('/api/admin/users/merge',{from_email:from,to_email:to});toast('৳ '+r.moved+' সরানো হয়েছে, নতুন balance ৳ '+r.balance,'ok');renderUsers(root)}
+        catch(e){toast(e.message,'bad');b.disabled=false}
+      };
+    });
   }catch(e){list.innerHTML='<p class="u-empty">লোড করা যায়নি: '+esc(e.message)+'</p>'}
 }
 
@@ -645,7 +658,17 @@ function openPayDetail(p,root){
     if(p.source==='manual'&&p.status==='PENDING'){
       h+='<div style="display:flex;gap:10px;margin-top:16px"><button type="button" class="btn sm" id="pdAppr" style="flex:1">Approve</button><button type="button" class="btn sm danger" id="pdRjct" style="flex:1">Reject</button></div>';
     }
+    if(p.status==='COMPLETED'&&!p.recredited){
+      h+='<div style="margin-top:16px"><button type="button" class="btn sm" id="pdRecredit" style="width:100%">Wallet-এ টাকা না গেলে আবার credit করুন</button><p class="u-note" style="margin-top:8px">শুধু তখনই চাপুন যখন নিশ্চিত যে এই টাকা customer-এর wallet-এ যায়নি। একবারই করা যাবে।</p></div>';
+    }
     b.innerHTML=h;
+    var rc=$('#pdRecredit',b);
+    if(rc)rc.onclick=async function(){
+      if(!window.confirm('নিশ্চিত তো এই ৳ '+p.amount+' customer-এর wallet-এ যায়নি? আবার credit করা হবে।'))return;
+      rc.disabled=true;
+      try{var r=await api('/api/admin/payments/recredit',{invoice_id:p.invoice_id,confirm:true});toast('৳ '+r.credited+' আবার credit হয়েছে, balance ৳ '+r.balance,'ok');closeSheet();renderPayments(root)}
+      catch(e){toast(e.message,'bad');rc.disabled=false}
+    };
     var ap=$('#pdAppr',b),rj=$('#pdRjct',b);
     if(ap)ap.onclick=async function(){
       ap.disabled=true;
