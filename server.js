@@ -3379,6 +3379,20 @@ async function handleApi(req, res, pathname) {
       const inv = String(body.invoice_id || '');
       const p = payments.filter(function (x) { return x.invoice_id === inv; })[0];
       if (!p) return sendJson(res, 404, { error: 'পেমেন্ট পাওয়া যায়নি' });
+      // KS Pay পেমেন্ট: webhook (auto) মিস হলেও admin/app Confirm-এ KS Pay থেকে
+      // verify করে সরাসরি credit। applyKsPayPayment idempotent, তাই webhook আর
+      // Confirm দুইটাই হলেও একবারই credit হবে (double credit হবে না)।
+      if (p.source === 'kspay') {
+        if (p.status === 'COMPLETED') return sendJson(res, 200, { ok: true, already: true, payment: publicPayment(p) });
+        if (!ksPayConfigured()) return sendJson(res, 503, { error: 'KS Pay configured না' });
+        let v;
+        try { v = await ksPayFetch('GET', '/api/v1/payments/' + encodeURIComponent(p.invoice_id), null); }
+        catch (e) { return sendJson(res, 502, { error: 'KS Pay থেকে verify করা যায়নি, আবার চেষ্টা করুন' }); }
+        if (!ksPayStatusOk(v)) return sendJson(res, 400, { error: 'KS Pay-তে এই পেমেন্ট এখনো completed না — আগে KS Pay-তে Approve করুন' });
+        const r = applyKsPayPayment(p, v);
+        if (!r.ok) return sendJson(res, 400, { error: r.error || 'Credit করা যায়নি' });
+        return sendJson(res, 200, { ok: true, already: !!r.already, payment: publicPayment(p) });
+      }
       if ((p.source || 'uddoktapay') !== 'manual') return sendJson(res, 400, { error: 'শুধু ম্যানুয়াল পেমেন্ট approve করা যায়' });
       if (p.status !== 'PENDING') return sendJson(res, 400, { error: 'এই পেমেন্টটি আগেই ' + (p.status === 'COMPLETED' ? 'সম্পন্ন' : 'বাতিল') + ' হয়েছে' });
       if (p.transaction_id && payments.some(function (x) { return x !== p && x.status === 'COMPLETED' && String(x.transaction_id || '') === p.transaction_id; })) return sendJson(res, 400, { error: 'এই Transaction ID দিয়ে আগেই টাকা যোগ হয়েছে' });
