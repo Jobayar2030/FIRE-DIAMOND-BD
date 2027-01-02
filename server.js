@@ -389,6 +389,17 @@ function findUserByEmail(email) {
   if (!email) return null;
   return users.filter(function (x) { return (x.email || '').toLowerCase() === String(email).toLowerCase(); })[0] || null;
 }
+// Session user: sub দিয়ে না পেলে email দিয়ে খোঁজা (data হারিয়ে credit-এর
+// জন্য email-only stub তৈরি হলে balance যাতে সাথে সাথে দেখা যায়)।
+function findSessionUser(sess) {
+  if (!sess) return null;
+  let u = findUserBySub(sess.sub);
+  if (!u && sess.email) {
+    u = findUserByEmail(sess.email);
+    if (u && !u.sub && sess.sub) { u.sub = sess.sub; saveUsersLocal(); }
+  }
+  return u;
+}
 function userBalance(u) {
   if (!u) return 0;
   const b = Number(u.balance);
@@ -1442,7 +1453,7 @@ async function epsFetch(method, apiPath, payload, headers) {
       method: method,
       headers: Object.assign({ 'Content-Type': 'application/json', 'Accept': 'application/json' }, headers || {}),
       body: payload ? JSON.stringify(payload) : undefined,
-      signal: AbortSignal.timeout(30000)
+      signal: AbortSignal.timeout(15000)
     });
   } catch (e) {
     console.log('[EPS] fetch-error ' + apiPath + ': ' + ((e && e.message) || e));
@@ -1570,7 +1581,7 @@ async function ksPayFetch(method, apiPath, payload) {
       method: method,
       headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'Authorization': 'Bearer ' + KSPAY_API_KEY },
       body: payload ? JSON.stringify(payload) : undefined,
-      signal: AbortSignal.timeout(30000)
+      signal: AbortSignal.timeout(15000)
     });
   } catch (e) {
     console.log('[KS Pay] fetch-error ' + apiPath + ': ' + ((e && e.message) || e));
@@ -1605,8 +1616,10 @@ function applyKsPayPayment(rec, v) {
   }
   const tx = String((v && (v.trx_id || v.transaction_id)) || '');
   if (tx && payments.some(function (x) { return x !== rec && x.status === 'COMPLETED' && String(x.transaction_id || '') === tx; })) {
-    rec.status = 'COMPLETED'; rec.transaction_id = tx; savePayments();
-    return { ok: true, already: true };
+    // একই TrxID দিয়ে আগেই credit হয়েছে — এই record নীরবে COMPLETED করে
+    // দিলে টাকা যোগ না হয়েও সফল দেখাত। Pending রেখে স্পষ্ট error দাও।
+    console.log('[KS Pay] duplicate trx for ' + rec.invoice_id);
+    return { ok: false, error: 'এই TrxID দিয়ে আগেই টাকা যোগ হয়েছে' };
   }
   if (rec.purpose === 'order') {
     const o = markOrderPaid({ invoice_id: rec.invoice_id, amount: amt, transaction_id: tx,
@@ -1622,19 +1635,63 @@ function applyKsPayPayment(rec, v) {
       'Payment done. Please deliver the order. ' + (o.price || amt) + ' taka.');
     return { ok: true, order: o };
   }
-  const u = findUserBySub(rec.sub) || findUserByEmail(rec.email);
-  if (!u) return { ok: false, error: 'user_not_found' };
+  let u = findUserBySub(rec.sub) || findUserByEmail(rec.email);
+  if (!u) {
+    // User record হারিয়ে গেলেও (data-save blocked + restart) টাকা আটকে
+    // থাকবে না: payment record-এর sub/email দিয়ে stub user বানিয়ে credit।
+    // পরে login হলে recordUser email/sub মিলিয়ে আসল record-এ মিশিয়ে দেবে।
+    if (!rec.sub && !rec.email) return { ok: false, error: 'user_not_found' };
+    u = { sub: rec.sub || '', name: rec.name || '', email: rec.email || '', picture: '',
+      firstSeen: Date.now(), lastSeen: Date.now(), logins: 0, balance: 0 };
+    users.unshift(u);
+    if (users.length > 500) users.length = 500;
+  }
   u.balance = Math.round((userBalance(u) + Number(rec.amount)) * 100) / 100;
   saveUsersLocal(); saveUsersRemote();
   rec.status = 'COMPLETED'; rec.transaction_id = tx;
   rec.sender_number = String((v && v.sender_number) || rec.sender_number || '');
   rec.ks_method = String((v && v.payment_method) || '');
   savePayments();
-  return { ok: true, balance: u.balance };
+  scheduleBlobPush(300); // credit-এর পর দ্রুত durable save, response আটকায় না
+  return { ok: true, balance: u.balance, credited: Number(rec.amount) };
 }
 function ksPayStatusOk(v) {
   const st = String((v && (v.payment_status || v.status)) || '').trim().toLowerCase();
   return st === 'completed' || st === 'success' || st === 'successful' || st === 'paid';
+}
+// Payment record হারিয়ে গেলে (data-save blocked অবস্থায় deploy/restart)
+// KS Pay verify থেকে record আবার বানানো — নাহলে Confirm-এ 404 এসে wallet
+// credit চিরতরে আটকে যেত। KS Pay-র customer_email দিয়েই wallet মেলে।
+async function ensureKsPayRec(invoiceId) {
+  let rec = payments.filter(function (x) { return x.invoice_id === invoiceId; })[0];
+  if (rec) return { rec: rec, v: null };
+  if (!ksPayConfigured()) return { rec: null, v: null, error: 'KS Pay configured না', code: 503 };
+  let v;
+  try { v = await ksPayFetch('GET', '/api/v1/payments/' + encodeURIComponent(invoiceId), null); }
+  catch (e) {
+    if (String(e && e.message || '').indexOf('kspay_failed_404') >= 0)
+      return { rec: null, v: null, error: 'পেমেন্ট পাওয়া যায়নি', code: 404 };
+    return { rec: null, v: null, error: 'KS Pay থেকে verify করা যায়নি, আবার চেষ্টা করুন', code: 502 };
+  }
+  if (!ksPayStatusOk(v)) return { rec: null, v: v, error: 'KS Pay-তে এই পেমেন্ট এখনো completed না — আগে KS Pay-তে Approve করুন', code: 400 };
+  const ref = String(v.order_id || '');
+  let purpose = 'add_money', orderId = '';
+  if (ref.indexOf('FIRE-') === 0 && ref.indexOf('FIRE-AM-') !== 0) {
+    // ref = FIRE-<orderId>-<...>; order থাকলেই order purpose, নাহলে wallet
+    const m = ref.match(/^FIRE-(.+)-[A-Z0-9]+-[A-Z0-9]+$/);
+    const oid = m ? m[1] : '';
+    if (oid && orders.some(function (x) { return x.id === oid; })) { purpose = 'order'; orderId = oid; }
+  }
+  rec = { invoice_id: invoiceId, transaction_id: '', amount: Number(v.amount) || 0,
+    method: 'KS Pay', method_id: 'kspay', source: 'kspay',
+    sender_number: String(v.sender_number || ''), status: 'PENDING', date: Date.now(),
+    purpose: purpose, order_id: orderId, ks_order_ref: ref, customer_phone: '',
+    sub: '', email: String(v.customer_email || ''), name: String(v.customer_name || '') };
+  payments.unshift(rec);
+  if (payments.length > 1000) payments.length = 1000;
+  savePayments();
+  console.log('[KS Pay] record reconstructed for ' + invoiceId);
+  return { rec: rec, v: v };
 }
 
 // ===== SMS অটো পেমেন্ট: নম্বর, SMS পার্সিং, ম্যাচিং, ক্রেডিট =====
@@ -1813,7 +1870,7 @@ async function uddoktaPost(path, payload, where) {
   try {
     r = await fetch(UDDOKTAPAY_BASE_URL + path, {
       method: 'POST', headers: uddoktaHeaders(), body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(30000)
+      signal: AbortSignal.timeout(15000)
     });
   } catch (e) {
     logUddoktaError(where, 'fetch-error', (e && e.message) || e);
@@ -1973,11 +2030,16 @@ let blobTimer = null, blobPushing = false, blobDirty = false, blobChunkPaths = [
 let blobAltChunkPaths = []; // আগের generation-এর chunk page — manifest এগুলোর দিকে
                             // ইশারা করে না, তাই push-এ এগুলোতেই লেখা হয় (double-buffer):
                             // অর্ধেক push-এ থামলেও live chunk অক্ষত থাকে, SHA মিল ভাঙে না
-function blobKey() { return crypto.scryptSync(blobKeyMaterial, 'fire-diamond-data-v1', 32); }
+let blobKeyCache = null;
+function blobKey() {
+  // scrypt প্রতিবার চালালে event loop ~100ms আটকে থাকে — একবারই হিসাব
+  if (!blobKeyCache) blobKeyCache = crypto.scryptSync(blobKeyMaterial, 'fire-diamond-data-v1', 32);
+  return blobKeyCache;
+}
 function blobEncrypt(plain) {
   // gzip আগে: uploads base64 আকারে থাকে, gzip-এ blob ~25% ছোট হয় —
   // ছবি বেশি বসালে 15MB cap-এ আটকে নীরবে save fail হওয়া কমে।
-  const gz = zlib.gzipSync(Buffer.from(plain, 'utf8'), { level: 9 });
+  const gz = zlib.gzipSync(Buffer.from(plain, 'utf8'), { level: 6 });
   const iv = crypto.randomBytes(12);
   const c = crypto.createCipheriv('aes-256-gcm', blobKey(), iv);
   const data = Buffer.concat([c.update(gz), c.final()]);
@@ -2091,10 +2153,10 @@ async function pushBlob() {
   blobPushing = false;
   if (blobDirty) { blobDirty = false; scheduleBlobPush(); }
 }
-function scheduleBlobPush() {
+function scheduleBlobPush(delayMs) {
   if (!USE_BLOB || !blobReady || blobBlocked) return;
   clearTimeout(blobTimer);
-  blobTimer = setTimeout(pushBlob, 2500);
+  blobTimer = setTimeout(pushBlob, delayMs === undefined ? 2500 : delayMs);
   if (blobTimer.unref) blobTimer.unref();
 }
 async function fetchChunkTexts(paths) {
@@ -2721,7 +2783,7 @@ function sendHome(req, res) {
     let gz = page.gz;
     let br = page.br;
     if (user) {
-      const u = findUserBySub(user.sub);
+      const u = findSessionUser(user);
       const withBal = Object.assign({}, user, { balance: userBalance(u) });
       const s = raw.toString('utf8').split('window.__ffUser=null;').join('window.__ffUser=' + JSON.stringify(withBal).replace(/</g, '\\u003c') + ';');
       raw = Buffer.from(s, 'utf8');
@@ -2952,7 +3014,7 @@ async function handleApi(req, res, pathname) {
     if (req.method === 'GET' && pathname === '/api/me') {
       const sess = readUserSession(req);
       if (!sess) return sendJson(res, 200, { user: null });
-      const u = findUserBySub(sess.sub);
+      const u = findSessionUser(sess);
       const fresh = makeUserSession(sess);
       res.setHeader('Set-Cookie', userCookie(req, fresh.sess, fresh.maxAge));
       return sendJson(res, 200, { user: Object.assign({}, sess, { balance: userBalance(u) }) });
@@ -3287,7 +3349,7 @@ async function handleApi(req, res, pathname) {
           if (ksPayStatusOk(v)) applyKsPayPayment(rec, v);
         } catch (e) {}
       }
-      const u2 = findUserBySub(sess.sub);
+      const u2 = findSessionUser(sess);
       let orderStatus = '';
       if (rec.order_id) { const o = orders.filter(function (x) { return x.id === rec.order_id; })[0]; if (o) orderStatus = o.status; }
       return sendJson(res, 200, { ok: true, payment: publicPayment(rec), balance: userBalance(u2), order_status: orderStatus });
@@ -3305,9 +3367,15 @@ async function handleApi(req, res, pathname) {
       try { body = JSON.parse(raw || '{}'); } catch (e) { return sendJson(res, 400, { error: 'bad json' }); }
       const pid = String((body && body.payment_id) || '');
       const ref = String((body && body.order_id) || '');
-      const rec = payments.filter(function (x) {
+      let rec = payments.filter(function (x) {
         return x.source === 'kspay' && ((pid && x.invoice_id === pid) || (ref && x.ks_order_ref === ref));
       })[0];
+      if (!rec && pid) {
+        // Record হারিয়ে গেলে KS Pay verify থেকে বানিয়ে credit (webhook
+        // signature আগেই verify হয়েছে, তাই নিরাপদ)।
+        const ens = await ensureKsPayRec(pid);
+        rec = ens.rec;
+      }
       if (!rec) return sendJson(res, 404, { error: 'payment not found' });
       if (!ksPayStatusOk(body)) return sendJson(res, 200, { ok: true, ignored: true });
       const r = applyKsPayPayment(rec, body);
@@ -3365,7 +3433,7 @@ async function handleApi(req, res, pathname) {
         '৳' + amount + ' • ' + mm.name + '\nTrxID: ' + trxid,
         'নতুন পেমেন্ট আসছে। ' + amount + ' টাকা। কনফার্ম করুন।',
         'New payment received. ' + amount + ' taka. Please confirm.');
-      const u2 = findUserBySub(sess.sub);
+      const u2 = findSessionUser(sess);
       return sendJson(res, 200, { ok: true, claim: publicSmsClaim(claim), balance: userBalance(u2) });
     }
 
@@ -3378,7 +3446,7 @@ async function handleApi(req, res, pathname) {
       const claim = smsClaims.filter(function (c) { return c.sub === sess.sub && ((id && c.id === id) || (tx && c.trxid === tx)); })[0];
       if (!claim) return sendJson(res, 404, { error: 'পেমেন্টের অনুরোধ পাওয়া যায়নি' });
       if (claim.status === 'PENDING') tryMatchClaim(claim);
-      const u2 = findUserBySub(sess.sub);
+      const u2 = findSessionUser(sess);
       let orderStatus = '';
       if (claim.order_id) { const o = orders.filter(function (x) { return x.id === claim.order_id; })[0]; if (o) orderStatus = o.status; }
       return sendJson(res, 200, { ok: true, claim: publicSmsClaim(claim), balance: userBalance(u2), order_status: orderStatus });
@@ -3650,21 +3718,29 @@ async function handleApi(req, res, pathname) {
     if (req.method === 'POST' && pathname === '/api/admin/payments/approve') {
       const body = await readJson(req, 4096);
       const inv = String(body.invoice_id || '');
-      const p = payments.filter(function (x) { return x.invoice_id === inv; })[0];
-      if (!p) return sendJson(res, 404, { error: 'পেমেন্ট পাওয়া যায়নি' });
+      let p = payments.filter(function (x) { return x.invoice_id === inv; })[0];
       // KS Pay পেমেন্ট: webhook (auto) মিস হলেও admin/app Confirm-এ KS Pay থেকে
       // verify করে সরাসরি credit। applyKsPayPayment idempotent, তাই webhook আর
       // Confirm দুইটাই হলেও একবারই credit হবে (double credit হবে না)।
-      if (p.source === 'kspay') {
-        if (p.status === 'COMPLETED') return sendJson(res, 200, { ok: true, already: true, payment: publicPayment(p) });
-        if (!ksPayConfigured()) return sendJson(res, 503, { error: 'KS Pay configured না' });
-        let v;
-        try { v = await ksPayFetch('GET', '/api/v1/payments/' + encodeURIComponent(p.invoice_id), null); }
-        catch (e) { return sendJson(res, 502, { error: 'KS Pay থেকে verify করা যায়নি, আবার চেষ্টা করুন' }); }
+      // Record হারিয়ে গেলে ensureKsPayRec KS Pay verify থেকে আবার বানায়।
+      if (!p || p.source === 'kspay') {
+        if (p && p.status === 'COMPLETED') {
+          const u0 = findUserBySub(p.sub) || findUserByEmail(p.email);
+          return sendJson(res, 200, { ok: true, already: true, payment: publicPayment(p), balance: userBalance(u0) });
+        }
+        const ens = await ensureKsPayRec(inv);
+        if (!ens.rec) return sendJson(res, ens.code || 404, { error: ens.error || 'পেমেন্ট পাওয়া যায়নি' });
+        p = ens.rec;
+        let v = ens.v;
+        if (!v) {
+          try { v = await ksPayFetch('GET', '/api/v1/payments/' + encodeURIComponent(p.invoice_id), null); }
+          catch (e) { return sendJson(res, 502, { error: 'KS Pay থেকে verify করা যায়নি, আবার চেষ্টা করুন' }); }
+        }
         if (!ksPayStatusOk(v)) return sendJson(res, 400, { error: 'KS Pay-তে এই পেমেন্ট এখনো completed না — আগে KS Pay-তে Approve করুন' });
         const r = applyKsPayPayment(p, v);
         if (!r.ok) return sendJson(res, 400, { error: r.error || 'Credit করা যায়নি' });
-        return sendJson(res, 200, { ok: true, already: !!r.already, payment: publicPayment(p) });
+        return sendJson(res, 200, { ok: true, already: !!r.already, credited: r.credited || 0,
+          balance: (r.balance !== undefined ? r.balance : null), payment: publicPayment(p) });
       }
       if ((p.source || 'uddoktapay') !== 'manual') return sendJson(res, 400, { error: 'শুধু ম্যানুয়াল পেমেন্ট approve করা যায়' });
       if (p.status !== 'PENDING') return sendJson(res, 400, { error: 'এই পেমেন্টটি আগেই ' + (p.status === 'COMPLETED' ? 'সম্পন্ন' : 'বাতিল') + ' হয়েছে' });
