@@ -481,6 +481,103 @@ function saveSmsPayments() {
   scheduleBlobPush();
 }
 
+
+// ===== Firebase push (FCM) — Alert app-এ সাথে সাথে notification + voice =====
+// Render Environment-এ FIREBASE_SERVICE_ACCOUNT বসাতে হয়: Firebase Console >
+// Project settings > Service accounts > Generate new private key দিয়ে নামানো
+// JSON file-এর পুরো লেখাটা (অথবা তার base64)। মান কোডে/লগে/chat-এ কখনো নয়।
+// Env না থাকলে push বন্ধ থাকবে, site আগের মতোই চলবে (app polling backup আছে)।
+const FIREBASE_SERVICE_ACCOUNT = (process.env.FIREBASE_SERVICE_ACCOUNT || '').trim();
+const PUSH_TOKENS_FILE = path.join(DATA_DIR, 'push-tokens.json');
+let pushTokens = []; // [{token, at}]
+function loadPushTokens() {
+  pushTokens = [];
+  try {
+    const j = JSON.parse(fs.readFileSync(PUSH_TOKENS_FILE, 'utf8'));
+    if (Array.isArray(j.tokens)) pushTokens = j.tokens.filter(function (t) { return t && typeof t.token === 'string' && t.token.length > 20; }).slice(0, 20);
+  } catch (e) {}
+}
+function savePushTokens() {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(PUSH_TOKENS_FILE + '.tmp', JSON.stringify({ tokens: pushTokens }, null, 2));
+    fs.renameSync(PUSH_TOKENS_FILE + '.tmp', PUSH_TOKENS_FILE);
+  } catch (e) {}
+  scheduleBlobPush();
+}
+function registerPushToken(token) {
+  token = String(token || '').trim();
+  if (token.length < 20 || token.length > 4096) return false;
+  const found = pushTokens.filter(function (t) { return t.token === token; })[0];
+  if (found) { found.at = Date.now(); }
+  else { pushTokens.unshift({ token: token, at: Date.now() }); if (pushTokens.length > 20) pushTokens.length = 20; }
+  savePushTokens();
+  return true;
+}
+let fcmServiceAccount = null, fcmAccessToken = '', fcmAccessExp = 0;
+function fcmAccount() {
+  if (fcmServiceAccount !== null) return fcmServiceAccount;
+  fcmServiceAccount = false;
+  if (!FIREBASE_SERVICE_ACCOUNT) return false;
+  try {
+    let txt = FIREBASE_SERVICE_ACCOUNT;
+    if (txt[0] !== '{') txt = Buffer.from(txt, 'base64').toString('utf8');
+    const j = JSON.parse(txt);
+    if (j && j.project_id && j.client_email && j.private_key) fcmServiceAccount = j;
+  } catch (e) { console.log('[FCM] FIREBASE_SERVICE_ACCOUNT পড়া যায়নি'); }
+  return fcmServiceAccount;
+}
+function b64url(buf) { return Buffer.from(buf).toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_'); }
+async function fcmToken() {
+  if (fcmAccessToken && Date.now() < fcmAccessExp - 60000) return fcmAccessToken;
+  const sa = fcmAccount();
+  if (!sa) return '';
+  const now = Math.floor(Date.now() / 1000);
+  const head = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const claim = b64url(JSON.stringify({ iss: sa.client_email, scope: 'https://www.googleapis.com/auth/firebase.messaging', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 }));
+  const sig = crypto.createSign('RSA-SHA256').update(head + '.' + claim).sign(sa.private_key);
+  const jwt = head + '.' + claim + '.' + b64url(sig);
+  const r = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: 'grant_type=' + encodeURIComponent('urn:ietf:params:oauth:grant-type:jwt-bearer') + '&assertion=' + encodeURIComponent(jwt),
+    signal: AbortSignal.timeout(10000)
+  });
+  const j = await r.json().catch(function () { return null; });
+  if (!r.ok || !j || !j.access_token) throw new Error('FCM auth হয়নি (' + r.status + ')');
+  fcmAccessToken = j.access_token;
+  fcmAccessExp = Date.now() + (Number(j.expires_in) || 3600) * 1000;
+  return fcmAccessToken;
+}
+// data-only high-priority push: app-এর PushService notification + voice বাজায়।
+// key = app-এর seen_keys-এর একই key, যাতে polling আবার alert না দেয়।
+async function sendPush(data) {
+  const sa = fcmAccount();
+  if (!sa || !pushTokens.length) return;
+  try {
+    const at = await fcmToken();
+    const dead = [];
+    await Promise.all(pushTokens.map(async function (t) {
+      try {
+        const r = await fetch('https://fcm.googleapis.com/v1/projects/' + encodeURIComponent(sa.project_id) + '/messages:send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + at },
+          body: JSON.stringify({ message: { token: t.token, data: data, android: { priority: 'HIGH', ttl: '3600s' } } }),
+          signal: AbortSignal.timeout(10000)
+        });
+        if (r.status === 404 || r.status === 400) {
+          const txt = await r.text().catch(function () { return ''; });
+          if (/UNREGISTERED|INVALID_ARGUMENT|not a valid FCM/.test(txt)) dead.push(t.token);
+        }
+      } catch (e) {}
+    }));
+    if (dead.length) { pushTokens = pushTokens.filter(function (t) { return dead.indexOf(t.token) < 0; }); savePushTokens(); }
+  } catch (e) { console.log('[FCM] push হয়নি: ' + String(e && e.message || e).slice(0, 120)); }
+}
+function pushAlert(key, title, body, voiceBn, voiceEn) {
+  // fire-and-forget: order/payment response আটকাবে না
+  sendPush({ key: String(key || ''), title: String(title || ''), body: String(body || ''), voice_bn: String(voiceBn || ''), voice_en: String(voiceEn || '') }).catch(function () {});
+}
+
 // সংবেদনশীল ফিল্ড (পাসওয়ার্ড / ব্যাকআপ কোড) AES-256-GCM দিয়ে এনক্রিপ্ট করে রাখা হয়।
 // চাবি সার্ভারের নিজের secret env থেকে তৈরি — কোডে কোনো secret লেখা নেই, মান লগ হয় না।
 function orderFieldKey() {
@@ -1519,6 +1616,10 @@ function applyKsPayPayment(rec, v) {
     rec.sender_number = String((v && v.sender_number) || rec.sender_number || '');
     rec.ks_method = String((v && v.payment_method) || '');
     savePayments();
+    if (o.status === 'PROCESSING') pushAlert('order:' + o.id + ':PROCESSING', '📦 Order ডেলিভারি বাকি',
+      (o.product || '') + ' — ' + (o.package || '') + '\n৳' + (o.price || amt),
+      'পেমেন্ট হয়ে গেছে। নতুন অর্ডার ডেলিভারি করুন। ' + (o.price || amt) + ' টাকা।',
+      'Payment done. Please deliver the order. ' + (o.price || amt) + ' taka.');
     return { ok: true, order: o };
   }
   const u = findUserBySub(rec.sub) || findUserByEmail(rec.email);
@@ -1865,8 +1966,13 @@ const blobManifestPath = blobParts[1] || '';
 const blobKeyMaterial = FIRE_DATA_KEY.length >= 24 ? FIRE_DATA_KEY : (ADMIN_PASSWORD || '');
 const USE_BLOB = !USE_GH && !!blobToken && !!blobManifestPath && !!blobKeyMaterial && !(FIRE_DATA_KEY && FIRE_DATA_KEY.length < 24);
 let blobReady = false;      // remote load সফল (বা খালি নিশ্চিত) হলেই push allowed
-let blobBlocked = false;    // decrypt/manifest সমস্যা: কখনো overwrite নয়
+let blobBlocked = false;    // decrypt/manifest সমস্যা: নিজে থেকে overwrite নয়
+let blobRecoverable = false; // blocked, কিন্তু admin Recover চাপলে backup রেখে reseed করা যাবে
+let blobPrevBackup = null;  // recover-এর আগের corrupted blob-এর backup manifest {manifest, at}
 let blobTimer = null, blobPushing = false, blobDirty = false, blobChunkPaths = [];
+let blobAltChunkPaths = []; // আগের generation-এর chunk page — manifest এগুলোর দিকে
+                            // ইশারা করে না, তাই push-এ এগুলোতেই লেখা হয় (double-buffer):
+                            // অর্ধেক push-এ থামলেও live chunk অক্ষত থাকে, SHA মিল ভাঙে না
 function blobKey() { return crypto.scryptSync(blobKeyMaterial, 'fire-diamond-data-v1', 32); }
 function blobEncrypt(plain) {
   // gzip আগে: uploads base64 আকারে থাকে, gzip-এ blob ~25% ছোট হয় —
@@ -1909,7 +2015,7 @@ function blobSnapshot() {
   return JSON.stringify({
     v: 1, at: new Date().toISOString(), config: config, users: users, payments: payments,
     orders: orders, supportReports: supportReports,
-    sms: { claims: smsClaims, sms: smsInbox }, fftSync: fftSync, uploads: uploads
+    sms: { claims: smsClaims, sms: smsInbox }, fftSync: fftSync, uploads: uploads, pushTokens: pushTokens
   });
 }
 let blobRetryTimer = null, blobRetryDelay = 30000;
@@ -1923,6 +2029,12 @@ async function pushBlob() {
     const chunks = [];
     for (let i = 0; i < enc.length; i += 40000) chunks.push(enc.slice(i, i + 40000));
     const paths = new Array(chunks.length);
+    // Double-buffer: live chunk page (blobChunkPaths) কখনো in-place overwrite
+    // নয় — আগের generation-এর page-এ (blobAltChunkPaths) লেখা হয়, সব chunk
+    // শেষ হলে manifest একবারে swap হয়। আগে live page-এই লেখা হতো, তাই
+    // অর্ধেক push-এ থামলে (deploy/restart/network) পুরনো manifest-এর SHA-র
+    // সাথে অর্ধেক-নতুন chunk মিলত না আর data-save চিরতরে blocked হয়ে যেত।
+    const targetPaths = blobAltChunkPaths;
     // Chunk গুলা parallel (একসাথে 6টা) + প্রতিটায় 3 বার retry — আগে একটা
     // একটা করে যেত, ছবি বেশি হলে শত শত call-এর একটা fail হলেই পুরো
     // save নীরবে বাতিল হয়ে যেত, restart-এ ছবি হারিয়ে যেত।
@@ -1934,10 +2046,10 @@ async function pushBlob() {
         let lastErr = null;
         for (let attempt = 0; attempt < 3; attempt++) {
           try {
-            if (blobChunkPaths[i]) {
-              await blobApi('POST', '/editPage/' + encodeURIComponent(blobChunkPaths[i]),
+            if (targetPaths[i]) {
+              await blobApi('POST', '/editPage/' + encodeURIComponent(targetPaths[i]),
                 { access_token: blobToken, title: 'FIRE Data', content: content, return_content: 'false' });
-              paths[i] = blobChunkPaths[i];
+              paths[i] = targetPaths[i];
             } else {
               const res = await blobApi('POST', '/createPage',
                 { access_token: blobToken, title: 'FIRE Data', content: content, return_content: 'false' });
@@ -1953,10 +2065,13 @@ async function pushBlob() {
       }
     };
     await Promise.all([worker(), worker(), worker(), worker(), worker(), worker()]);
-    const manifest = JSON.stringify({ v: 1, app: 'fire-diamond', chunks: paths,
-      sha: crypto.createHash('sha256').update(enc).digest('hex'), at: new Date().toISOString() });
+    const manifestObj = { v: 2, app: 'fire-diamond', chunks: paths, altChunks: blobChunkPaths,
+      sha: crypto.createHash('sha256').update(enc).digest('hex'), at: new Date().toISOString() };
+    if (blobPrevBackup) manifestObj.prevBackup = blobPrevBackup;
+    const manifest = JSON.stringify(manifestObj);
     await blobApi('POST', '/editPage/' + encodeURIComponent(blobManifestPath),
       { access_token: blobToken, title: 'FIRE Data', content: JSON.stringify([{ tag: 'p', children: [manifest] }]), return_content: 'false' });
+    blobAltChunkPaths = blobChunkPaths;
     blobChunkPaths = paths;
     storage.ok = true; storage.error = null; storage.lastPush = new Date().toISOString();
     blobRetryDelay = 30000;
@@ -1982,6 +2097,58 @@ function scheduleBlobPush() {
   blobTimer = setTimeout(pushBlob, 2500);
   if (blobTimer.unref) blobTimer.unref();
 }
+async function fetchChunkTexts(paths) {
+  // parallel (একসাথে 8টা), order ঠিক রেখে — আগে একটা একটা করে আনত,
+  // chunk বেশি হলে startup-এ অনেক সময় লাগত।
+  const texts = new Array(paths.length);
+  let nextIdx = 0;
+  const worker = async function () {
+    while (nextIdx < paths.length) {
+      const i = nextIdx++;
+      texts[i] = blobPageText(await blobApi('GET', '/getPage/' + encodeURIComponent(paths[i]) + '?return_content=true'));
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker(), worker(), worker(), worker(), worker()]);
+  return texts;
+}
+function tryDecryptSnapshot(enc) {
+  try {
+    const snap = JSON.parse(blobDecrypt(enc));
+    return (snap && typeof snap === 'object') ? snap : null;
+  } catch (e) { return null; }
+}
+function applySnapshot(snap) {
+  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+  const ups = snap.uploads && typeof snap.uploads === 'object' ? snap.uploads : {};
+  Object.keys(ups).forEach(function (n) {
+    if (SAFE_FILE.test(n) && typeof ups[n] === 'string') {
+      fs.writeFileSync(path.join(UPLOAD_DIR, n), Buffer.from(ups[n], 'base64'));
+    }
+  });
+  if (snap.config) writeLocalConfig(snap.config);
+  const writeJson = function (file, obj) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(file + '.tmp', JSON.stringify(obj, null, 2));
+    fs.renameSync(file + '.tmp', file);
+  };
+  writeJson(USERS_FILE, { users: Array.isArray(snap.users) ? snap.users : [] });
+  writeJson(PAYMENTS_FILE, { payments: Array.isArray(snap.payments) ? snap.payments : [] });
+  writeJson(ORDERS_FILE, { orders: Array.isArray(snap.orders) ? snap.orders : [] });
+  writeJson(SUPPORT_FILE, { reports: Array.isArray(snap.supportReports) ? snap.supportReports : [] });
+  writeJson(SMS_FILE, snap.sms && typeof snap.sms === 'object' ? snap.sms : { claims: [], sms: [] });
+    if (Array.isArray(snap.pushTokens)) writeJson(PUSH_TOKENS_FILE, { tokens: snap.pushTokens });
+  if (snap.fftSync) writeJson(FFT_SYNC_FILE, snap.fftSync);
+  loadLocal(); loadUsers(); loadPayments(); loadOrders(); loadSupportReports(); loadSmsPayments();
+  fftSyncLoaded = false; loadFftSync();
+}
+function blockBlob(error, recoverable) {
+  blobBlocked = true;
+  blobRecoverable = !!recoverable;
+  storage.ok = false;
+  storage.error = error;
+  console.error('[data-save]', error);
+  return 'blocked';
+}
 async function loadBlob() {
   // return: 'loaded' | 'empty' | 'blocked' | 'network'
   let manifestText;
@@ -1991,65 +2158,110 @@ async function loadBlob() {
   if (!manifestText.startsWith('{')) { blobReady = true; storage.ok = true; storage.error = null; return 'empty'; } // নতুন store: local data seed হবে
   let manifest;
   try { manifest = JSON.parse(manifestText); } catch (e) { manifest = null; }
-  if (!manifest || manifest.app !== 'fire-diamond' || !Array.isArray(manifest.chunks) || !manifest.chunks.length) {
-    blobBlocked = true;
-    storage.ok = false;
-    storage.error = 'Data store-এর manifest ঠিক নেই — overwrite বন্ধ রাখা হয়েছে';
-    return 'blocked';
+  if (manifest && manifest.app === 'fire-diamond' && manifest.recovering && Array.isArray(manifest.chunks) && !manifest.chunks.length) {
+    // Recover শুরু হয়েছিল কিন্তু push শেষ হওয়ার আগেই restart — backup-এর
+    // ঠিকানা manifest-এই আছে, এখনকার local data seed হয়ে save চালু হবে।
+    blobPrevBackup = (manifest.prevBackup && typeof manifest.prevBackup === 'object') ? manifest.prevBackup : null;
+    blobChunkPaths = []; blobAltChunkPaths = [];
+    blobReady = true; storage.ok = true; storage.error = null;
+    return 'empty';
   }
+  if (!manifest || manifest.app !== 'fire-diamond' || !Array.isArray(manifest.chunks) || !manifest.chunks.length) {
+    return blockBlob('Data store-এর manifest ঠিক নেই — Admin থেকে Recover চাপলে পুরনো data backup রেখে এখনকার site data দিয়ে save আবার চালু হবে', true);
+  }
+  if (manifest.prevBackup && typeof manifest.prevBackup === 'object') blobPrevBackup = manifest.prevBackup;
   let enc = '';
   try {
-    for (const cp of manifest.chunks) {
-      enc += blobPageText(await blobApi('GET', '/getPage/' + encodeURIComponent(cp) + '?return_content=true'));
-    }
+    enc = (await fetchChunkTexts(manifest.chunks)).join('');
   } catch (e) { storage.error = 'Data store-এ যোগাযোগ হয়নি, আবার চেষ্টা হবে'; return 'network'; }
-  if (manifest.sha && crypto.createHash('sha256').update(enc).digest('hex') !== manifest.sha) {
-    blobBlocked = true; storage.ok = false;
-    storage.error = 'Saved data মিলছে না (অর্ধেক save?) — overwrite বন্ধ রাখা হয়েছে';
-    return 'blocked';
+  const shaOk = !manifest.sha || crypto.createHash('sha256').update(enc).digest('hex') === manifest.sha;
+  let snap = tryDecryptSnapshot(enc);
+  let salvaged = false;
+  if (!snap && !shaOk) {
+    // অর্ধেক save-এ chunk মিশে গেলে সাধারণত decrypt হয় না, কিন্তু manifest-এর
+    // চেয়ে ছোট নতুন snapshot পুরোপুরি লেখা হয়ে থাকলে শেষে পুরনো chunk-এর
+    // বাড়তি অংশ থাকে — প্রথম '}' পর্যন্তই আসল enc (base64-তে '}' থাকে না)।
+    // AES-GCM tag মিললেই data অক্ষত, তাই salvage নিরাপদ।
+    const cut = enc.indexOf('}');
+    if (cut > 0 && cut < enc.length - 1) {
+      snap = tryDecryptSnapshot(enc.slice(0, cut + 1));
+      salvaged = !!snap;
+    }
   }
-  let snap;
-  try { snap = JSON.parse(blobDecrypt(enc)); }
-  catch (e) {
-    blobBlocked = true; storage.ok = false;
-    storage.error = 'Saved data decrypt হয়নি (FFX_PASS/FIRE_DATA_KEY বদলেছে?) — overwrite বন্ধ রাখা হয়েছে';
-    console.error('[data-save]', storage.error);
-    return 'blocked';
+  if (!snap) {
+    if (!shaOk) return blockBlob('Saved data মিলছে না (অর্ধেক save?) — Admin থেকে Recover চাপলে পুরনো data backup রেখে এখনকার site data দিয়ে save আবার চালু হবে', true);
+    return blockBlob('Saved data decrypt হয়নি (FFX_PASS/FIRE_DATA_KEY বদলেছে?) — Admin থেকে Recover চাপলে পুরনো data backup রেখে এখনকার site data দিয়ে save আবার চালু হবে', true);
   }
+  if (!shaOk) salvaged = true; // SHA মিলেনি কিন্তু GCM decrypt হয়েছে = data অক্ষত
   try {
-    fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-    const ups = snap.uploads && typeof snap.uploads === 'object' ? snap.uploads : {};
-    Object.keys(ups).forEach(function (n) {
-      if (SAFE_FILE.test(n) && typeof ups[n] === 'string') {
-        fs.writeFileSync(path.join(UPLOAD_DIR, n), Buffer.from(ups[n], 'base64'));
-      }
-    });
-    if (snap.config) writeLocalConfig(snap.config);
-    const writeJson = function (file, obj) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-      fs.writeFileSync(file + '.tmp', JSON.stringify(obj, null, 2));
-      fs.renameSync(file + '.tmp', file);
-    };
-    writeJson(USERS_FILE, { users: Array.isArray(snap.users) ? snap.users : [] });
-    writeJson(PAYMENTS_FILE, { payments: Array.isArray(snap.payments) ? snap.payments : [] });
-    writeJson(ORDERS_FILE, { orders: Array.isArray(snap.orders) ? snap.orders : [] });
-    writeJson(SUPPORT_FILE, { reports: Array.isArray(snap.supportReports) ? snap.supportReports : [] });
-    writeJson(SMS_FILE, snap.sms && typeof snap.sms === 'object' ? snap.sms : { claims: [], sms: [] });
-    if (snap.fftSync) writeJson(FFT_SYNC_FILE, snap.fftSync);
-    loadLocal(); loadUsers(); loadPayments(); loadOrders(); loadSupportReports(); loadSmsPayments();
-    fftSyncLoaded = false; loadFftSync();
+    applySnapshot(snap);
   } catch (e) {
-    blobBlocked = true; storage.ok = false;
-    storage.error = 'Saved data বসানো যায়নি — overwrite বন্ধ রাখা হয়েছে';
-    return 'blocked';
+    return blockBlob('Saved data বসানো যায়নি — overwrite বন্ধ রাখা হয়েছে', false);
   }
   blobChunkPaths = manifest.chunks.slice();
+  // Boot-এর পর প্রথম push-এ alt generation reuse নয় (deploy overlap-এ পুরনো
+  // instance একই alt page-এ লিখতে পারে) — fresh page তৈরি হবে, তারপর থেকে
+  // নিজের আগের generation reuse হবে।
+  blobAltChunkPaths = [];
   blobReady = true;
   storage.ok = true; storage.error = null;
-  console.log('[data-save] saved data ফিরে এসেছে');
+  console.log('[data-save] saved data ফিরে এসেছে' + (salvaged ? ' (salvage করে)' : ''));
+  if (salvaged) scheduleBlobPush(); // manifest/chunk আবার consistent করে লেখা
   return 'loaded';
 }
 
+async function recoverBlob() {
+  // Admin-এর explicit Recover: corrupted blob আগে হুবহু backup copy করে রাখা
+  // হয় (নতুন Telegraph page-এ), backup সফল না হলে কিছুই overwrite হয় না।
+  // তারপর manifest-এ recovering marker (backup-এর ঠিকানাসহ) বসিয়ে এখনকার
+  // site data নতুন chunk-এ push হয় — মাঝপথে restart হলেও marker দেখে
+  // seed push আবার হবে, backup-এর ঠিকানা হারাবে না।
+  if (!USE_BLOB) throw new Error('Data-save (blob) চালু নেই');
+  if (!blobBlocked || !blobRecoverable) throw new Error('Recover দরকার নেই — data-save ঠিক আছে');
+  const manifestText = blobPageText(await blobApi('GET', '/getPage/' + encodeURIComponent(blobManifestPath) + '?return_content=true'));
+  let manifest = null;
+  try { manifest = JSON.parse(manifestText); } catch (e) {}
+  const chunkPaths = (manifest && Array.isArray(manifest.chunks)) ? manifest.chunks : [];
+  const chunkTexts = chunkPaths.length ? await fetchChunkTexts(chunkPaths) : [];
+  const backupPaths = new Array(chunkTexts.length);
+  let nextIdx = 0;
+  const worker = async function () {
+    while (nextIdx < chunkTexts.length) {
+      const i = nextIdx++;
+      const content = JSON.stringify([{ tag: 'p', children: [chunkTexts[i]] }]);
+      let lastErr = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const res = await blobApi('POST', '/createPage',
+            { access_token: blobToken, title: 'FIRE Data Backup', content: content, return_content: 'false' });
+          backupPaths[i] = res.path;
+          lastErr = null; break;
+        } catch (e) {
+          lastErr = e;
+          if (attempt < 2) await new Promise(function (r) { setTimeout(r, 1500 * (attempt + 1)); });
+        }
+      }
+      if (lastErr) throw lastErr;
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker(), worker(), worker()]);
+  const backupManifest = JSON.stringify({ v: 1, app: 'fire-diamond-backup', at: new Date().toISOString(),
+    origManifest: manifestText, chunks: backupPaths,
+    sha: crypto.createHash('sha256').update(chunkTexts.join('')).digest('hex') });
+  const bm = await blobApi('POST', '/createPage',
+    { access_token: blobToken, title: 'FIRE Data Backup', content: JSON.stringify([{ tag: 'p', children: [backupManifest] }]), return_content: 'false' });
+  blobPrevBackup = { manifest: bm.path, at: new Date().toISOString() };
+  const marker = JSON.stringify({ v: 2, app: 'fire-diamond', chunks: [], recovering: true,
+    prevBackup: blobPrevBackup, at: new Date().toISOString() });
+  await blobApi('POST', '/editPage/' + encodeURIComponent(blobManifestPath),
+    { access_token: blobToken, title: 'FIRE Data', content: JSON.stringify([{ tag: 'p', children: [marker] }]), return_content: 'false' });
+  blobChunkPaths = []; blobAltChunkPaths = [];
+  blobBlocked = false; blobRecoverable = false; blobReady = true;
+  storage.error = null;
+  console.log('[data-save] corrupted blob backup রেখে recover শুরু হয়েছে');
+  await pushBlob();
+  if (!storage.ok) scheduleBlobPush();
+}
 let retryTimer = null;
 async function initStorage() {
   loadLocal();
@@ -2058,6 +2270,7 @@ async function initStorage() {
   loadOrders();
   loadSupportReports();
   loadSmsPayments();
+  loadPushTokens();
   loadFftSync();
   if (!USE_GH) {
     if (USE_BLOB) {
@@ -2702,7 +2915,7 @@ function currentView() {
     quickCustom: !!config.quick,
     paymentMethods: getPaymentMethods(),
     maxBanners: MAX_BANNERS,
-    storage: { mode: storage.mode, ok: storage.ok, error: storage.error, repo: storage.repo, branch: storage.branch, lastPush: storage.lastPush || null },
+    storage: { mode: storage.mode, ok: storage.ok, error: storage.error, repo: storage.repo, branch: storage.branch, lastPush: storage.lastPush || null, recoverable: !!blobRecoverable },
     persistent: USE_GH || USE_BLOB || !!process.env.DATA_DIR
   };
 }
@@ -2826,6 +3039,10 @@ async function handleApi(req, res, pathname) {
       payments.unshift({ invoice_id: inv, transaction_id: txid, amount: Math.round(amount), method: mm.name, method_id: mm.id, source: 'manual', sender_number: '', status: 'PENDING', date: Date.now(), sub: sess.sub, email: sess.email || '', name: sess.name || '' });
       if (payments.length > 1000) payments.length = 1000;
       savePayments();
+      pushAlert('firepay:' + inv, '💰 Add Money Confirm করুন',
+        '৳' + Math.round(amount) + ' • ' + mm.name + '\nTrxID: ' + txid,
+        'নতুন পেমেন্ট আসছে। ' + Math.round(amount) + ' টাকা। কনফার্ম করুন।',
+        'New payment received. ' + Math.round(amount) + ' taka. Please confirm.');
       return sendJson(res, 200, { ok: true, invoice_id: inv });
     }
 
@@ -2876,6 +3093,10 @@ async function handleApi(req, res, pathname) {
         orders.unshift(order);
         if (orders.length > 1000) orders.length = 1000;
         saveOrders();
+        pushAlert('order:' + order.id + ':PROCESSING', '📦 নতুন Order (ডেলিভারি বাকি)',
+          order.product + ' — ' + order.package + '\n৳' + price,
+          'নতুন অর্ডার আসছে। ' + order.product + '। ' + price + ' টাকা। ডেলিভারি করুন।',
+          'New order received. ' + price + ' taka. Please deliver.');
         autoDeliver(order);
         return sendJson(res, 200, { ok: true, order: publicOrder(order, false), balance: u.balance });
       }
@@ -2887,6 +3108,10 @@ async function handleApi(req, res, pathname) {
         orders.unshift(order);
         if (orders.length > 1000) orders.length = 1000;
         saveOrders();
+        pushAlert('order:' + order.id + ':AWAITING_PAYMENT', '🛒 নতুন Order (পেমেন্ট বাকি)',
+          order.product + ' — ' + order.package + '\n৳' + price,
+          'নতুন অর্ডার আসছে। ' + order.product + '। ' + price + ' টাকা। পেমেন্ট বাকি।',
+          'New order received. ' + price + ' taka. Payment pending.');
         const km = ksPayMethod();
         const d = withMethodDisplay(km);
         const gwMethods = [{ id: 'kspay', name: 'KS Pay', label: d.label, logo: '', type: 'kspay', number: '', sms_ready: false, configured: true, instructions: d.instructions || '' }];
@@ -2973,6 +3198,10 @@ async function handleApi(req, res, pathname) {
       payments.unshift(rec);
       if (payments.length > 1000) payments.length = 1000;
       savePayments();
+      pushAlert('kspay:' + paymentId + ':open', 'KS Pay পেমেন্ট (TrxID বাকি)',
+        '৳' + amount + (orderId ? ' • ' + orderId : ''),
+        'নতুন পেমেন্ট আসছে। ' + amount + ' টাকা। কনফার্ম করুন।',
+        'New payment received. ' + amount + ' taka. Please confirm.');
       if (purpose === 'order') {
         const o = orders.filter(function (x) { return x.id === orderId; })[0];
         if (o && !o.invoice_id) { o.invoice_id = mtid; o.updated_at = Date.now(); saveOrders(); }
@@ -3132,6 +3361,10 @@ async function handleApi(req, res, pathname) {
       if (smsClaims.length > 1000) smsClaims.length = 1000;
       saveSmsPayments();
       tryMatchClaim(claim); // SMS আগে এসে থাকলে সাথে সাথে মিলবে
+      if (claim.status === 'PENDING') pushAlert('smsclaim:' + claim.id, '💰 পেমেন্ট Claim Confirm করুন',
+        '৳' + amount + ' • ' + mm.name + '\nTrxID: ' + trxid,
+        'নতুন পেমেন্ট আসছে। ' + amount + ' টাকা। কনফার্ম করুন।',
+        'New payment received. ' + amount + ' taka. Please confirm.');
       const u2 = findUserBySub(sess.sub);
       return sendJson(res, 200, { ok: true, claim: publicSmsClaim(claim), balance: userBalance(u2) });
     }
@@ -3271,6 +3504,12 @@ async function handleApi(req, res, pathname) {
 
     if (!pathname.startsWith('/api/admin/')) return sendJson(res, 404, { error: 'Not found' });
     if (!isAuthed(req)) return sendJson(res, 401, { error: 'লগইন করুন' });
+
+    if (req.method === 'POST' && pathname === '/api/admin/push-token') {
+      const body = await readJson(req, 8192);
+      const ok = registerPushToken(body && body.token);
+      return sendJson(res, ok ? 200 : 400, { ok: ok, push_configured: !!fcmAccount(), devices: pushTokens.length });
+    }
 
     if (req.method === 'GET' && pathname === '/api/admin/config') {
       return sendJson(res, 200, currentView());
@@ -3588,6 +3827,13 @@ async function handleApi(req, res, pathname) {
     if (req.method === 'POST' && pathname === '/api/admin/resync') {
       ready = initStorage();
       await ready;
+      return sendJson(res, 200, currentView());
+    }
+
+    if (req.method === 'POST' && pathname === '/api/admin/storage/recover') {
+      const body = await readJson(req, 4096);
+      if (!body || body.confirm !== true) return sendJson(res, 400, { error: 'নিশ্চিত করে Recover চাপুন' });
+      await recoverBlob();
       return sendJson(res, 200, currentView());
     }
 

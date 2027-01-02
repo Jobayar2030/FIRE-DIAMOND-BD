@@ -907,7 +907,7 @@ function notifyGh(){
   var st=state.cfg.storage||{},g=$('#gh');
   clearTimeout(ghT);
   var ok=st.mode==='github'&&st.ok,bad=st.mode==='github'&&!st.ok,msg;
-  if(st.mode==='blob'&&st.error){bad=true;msg='⚠️ Data save হচ্ছে না: '+esc(st.error)+' — ছবি/change restart-এ হারিয়ে যেতে পারে।'}
+  if(st.mode==='blob'&&st.error){bad=true;msg='⚠️ Data save হচ্ছে না: '+esc(st.error)+' — ছবি/change restart-এ হারিয়ে যেতে পারে।'+(st.recoverable?'<br><button type="button" class="rc">পুরনো data backup রেখে Recover করুন</button>':'')}
   else if(st.mode==='blob'){ok=true;msg='সব change আর ছবি data-save-এ সুরক্ষিতভাবে সেভ হচ্ছে ✅';}
   else if(ok)msg='All changes are being saved to GitHub <b>('+esc(st.repo)+' • '+esc(st.branch)+')</b>';
   else if(bad)msg='GitHub is not connected: '+esc(st.error||'Unknown error')+'<br><button type="button" class="rt">Try again</button>';
@@ -920,6 +920,14 @@ function notifyGh(){
     rt.disabled=true;rt.textContent='Trying...';
     try{state.cfg=await api('/api/admin/resync',{});show(state.tab);
       notifyGh();toast(state.cfg.storage.ok?'GitHub connected':'Still not connected','ok')}catch(e){toast(e.message,'bad');rt.disabled=false;rt.textContent='Try again'}
+  };
+  var rc=$('.rc',g);
+  if(rc)rc.onclick=async function(){
+    if(!window.confirm('পুরনো saved data আগে backup রেখে, এখন site-এ যা আছে তাই দিয়ে data-save আবার চালু করা হবে। এখনকার site data ঠিক আছে তো?'))return;
+    rc.disabled=true;rc.textContent='Recover হচ্ছে...';
+    try{state.cfg=await api('/api/admin/storage/recover',{confirm:true});show(state.tab);
+      notifyGh();toast(state.cfg.storage.ok?'Data-save আবার চালু হয়েছে ✅':'Recover হয়েছে, save আবার চেষ্টা হচ্ছে',state.cfg.storage.ok?'ok':'bad')}
+    catch(e){toast(e.message,'bad');rc.disabled=false;rc.textContent='পুরনো data backup রেখে Recover করুন'}
   };
   void g.offsetWidth;
   setTimeout(function(){g.classList.add('show')},60);
