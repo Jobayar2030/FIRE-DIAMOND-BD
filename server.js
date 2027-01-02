@@ -2077,8 +2077,9 @@ async function ghDownload(p) {
 
 // ===== Encrypted blob data-save (FIRE_DATA_ID) =====
 const blobParts = FIRE_DATA_ID.split('|');
-const blobToken = blobParts[0] || '';
-const blobManifestPath = blobParts[1] || '';
+let blobToken = blobParts[0] || '';
+let blobManifestPath = blobParts[1] || '';
+let blobMigratedId = null; // token নষ্ট হলে নতুন store-এর id (admin Render-এ বসাবে)
 const blobKeyMaterial = FIRE_DATA_KEY.length >= 24 ? FIRE_DATA_KEY : (ADMIN_PASSWORD || '');
 const USE_BLOB = !USE_GH && !!blobToken && !!blobManifestPath && !!blobKeyMaterial && !(FIRE_DATA_KEY && FIRE_DATA_KEY.length < 24);
 let blobReady = false;      // remote load সফল (বা খালি নিশ্চিত) হলেই push allowed
@@ -2112,16 +2113,89 @@ function blobDecrypt(text) {
   if (raw.length > 2 && raw[0] === 0x1f && raw[1] === 0x8b) return zlib.gunzipSync(raw).toString('utf8');
   return raw.toString('utf8'); // পুরনো v1 blob (gzip ছাড়া)
 }
-async function blobApi(method, apiPath, form) {
-  const r = await fetch(FIRE_DATA_API + apiPath, {
-    method: method,
-    headers: { 'User-Agent': 'FIRE-DIAMOND-BD/1.0' },
-    body: form ? new URLSearchParams(form) : undefined,
-    signal: AbortSignal.timeout(20000)
+function blobErrText(code, status) {
+  // Telegraph API HTTP 200 দিয়েও {ok:false,error:"..."} পাঠায় — আগে সেই
+  // error ফেলে দিয়ে শুধু "সাড়া দেয়নি (200)" দেখাত, আসল কারণ বোঝা যেত না।
+  const c = String(code || '');
+  if (/^FLOOD_WAIT_(\d+)$/.test(c)) return 'Data store একটু অপেক্ষা করতে বলছে (' + c.replace('FLOOD_WAIT_', '') + ' সেকেন্ড) — নিজে থেকে আবার চেষ্টা হবে';
+  if (c === 'ACCESS_TOKEN_INVALID') return 'Data store-এর token ঠিক নেই (ACCESS_TOKEN_INVALID) — নতুন store বানিয়ে দেওয়া হবে, Admin-এর নির্দেশ মতো Render-এ নতুন FIRE_DATA_ID বসাতে হবে';
+  if (c === 'PAGE_ACCESS_DENIED') return 'Data store-এর page-এ লেখার অনুমতি নেই (PAGE_ACCESS_DENIED) — নতুন store বানিয়ে দেওয়া হবে, Admin-এর নির্দেশ মতো Render-এ নতুন FIRE_DATA_ID বসাতে হবে';
+  if (c === 'CONTENT_TOO_BIG') return 'Data store-এ একবারে এত বড় লেখা যায় না (CONTENT_TOO_BIG)';
+  if (c === 'PAGE_NOT_FOUND') return 'Data store-এর page পাওয়া যায়নি (PAGE_NOT_FOUND)';
+  if (c) return 'Data store error: ' + c;
+  return 'Data store সাড়া দেয়নি (' + status + ')';
+}
+async function blobApi(method, apiPath, form, attempt) {
+  attempt = attempt || 0;
+  let r, txt = '';
+  try {
+    r = await fetch(FIRE_DATA_API + apiPath, {
+      method: method,
+      headers: { 'User-Agent': 'FIRE-DIAMOND-BD/1.0' },
+      body: form ? new URLSearchParams(form) : undefined,
+      signal: AbortSignal.timeout(20000)
+    });
+    txt = await r.text();
+  } catch (e) {
+    if (attempt < 2) {
+      await new Promise(function (res) { setTimeout(res, 2000 * (attempt + 1)); });
+      return blobApi(method, apiPath, form, attempt + 1);
+    }
+    throw new Error('Data store-এ যোগাযোগ হয়নি — আবার চেষ্টা হবে');
+  }
+  let j = null;
+  try { j = txt ? JSON.parse(txt) : null; } catch (e) { j = null; }
+  if (j && j.ok) return j.result;
+  const code = j && j.error ? String(j.error) : '';
+  const flood = code.match(/^FLOOD_WAIT_(\d+)$/);
+  if (flood && attempt < 3) {
+    // Flood limit: store যত সেকেন্ড বলেছে তত অপেক্ষা করে আবার — আগে
+    // সাথে সাথে retry করে limit আরও বাড়িয়ে দিত, Recover বারবার ব্যর্থ হতো।
+    const waitMs = Math.min((Number(flood[1]) + 1) * 1000, 70000);
+    console.log('[data-save] flood wait ' + flood[1] + 's, অপেক্ষা করে আবার চেষ্টা');
+    await new Promise(function (res) { setTimeout(res, waitMs); });
+    return blobApi(method, apiPath, form, attempt + 1);
+  }
+  if ((!j || r.status >= 500) && attempt < 2) {
+    await new Promise(function (res) { setTimeout(res, 2000 * (attempt + 1)); });
+    return blobApi(method, apiPath, form, attempt + 1);
+  }
+  const err = new Error(blobErrText(code, r.status));
+  err.blobCode = code;
+  throw err;
+}
+// Token নষ্ট/অনুমতি না থাকলে নতুন Telegraph account + manifest page বানিয়ে
+// সেখানে সরে যাওয়া। পুরনো chunk page গুলা public, পড়া যায় — backup/salvage
+// সেখান থেকেই হয়। নতুন id Admin-এ দেখানো হয় Render-এ বসানোর জন্য,
+// নাহলে restart-এ পুরনো (নষ্ট) id-তে ফিরে যাবে।
+async function migrateBlobStore() {
+  const acc = await blobApi('POST', '/createAccount', { short_name: 'fire-diamond', author_name: 'FireDiamondBD' });
+  if (!acc || !acc.access_token) throw new Error('নতুন data store বানানো যায়নি');
+  const page = await blobApi('POST', '/createPage', {
+    access_token: acc.access_token, title: 'FIRE Data',
+    content: JSON.stringify([{ tag: 'p', children: ['{}'] }]), return_content: 'false'
   });
-  const j = await r.json().catch(function () { return null; });
-  if (!r.ok || !j || !j.ok) throw new Error('Data store সাড়া দেয়নি (' + r.status + ')');
-  return j.result;
+  blobToken = acc.access_token;
+  blobManifestPath = page.path;
+  blobMigratedId = blobToken + '|' + blobManifestPath;
+  blobChunkPaths = []; blobAltChunkPaths = [];
+  console.log('[data-save] নতুন data store-এ সরে যাওয়া হয়েছে — Render-এ FIRE_DATA_ID বদলাতে হবে');
+  return true;
+}
+let blobTokenChecked = false;
+async function ensureBlobToken() {
+  if (blobTokenChecked) return;
+  try {
+    await blobApi('POST', '/getAccountInfo', { access_token: blobToken, fields: '["short_name"]' });
+    blobTokenChecked = true;
+  } catch (e) {
+    if (e && e.blobCode === 'ACCESS_TOKEN_INVALID') {
+      await migrateBlobStore();
+      blobTokenChecked = true;
+    }
+    // অন্য error (flood/network) হলে checked ধরা হয় না — পরে আবার দেখবে,
+    // কিন্তু এখনকার কাজ আটকানো হয় না।
+  }
 }
 function blobPageText(result) {
   const c = result && Array.isArray(result.content) && result.content[0];
@@ -2145,10 +2219,11 @@ async function pushBlob() {
   if (blobPushing) { blobDirty = true; return; }
   blobPushing = true;
   try {
+    await ensureBlobToken();
     const enc = blobEncrypt(blobSnapshot());
     if (enc.length > 32 * 1024 * 1024) throw new Error('Data অনেক বড়, blob save হয়নি');
     const chunks = [];
-    for (let i = 0; i < enc.length; i += 40000) chunks.push(enc.slice(i, i + 40000));
+    for (let i = 0; i < enc.length; i += 30000) chunks.push(enc.slice(i, i + 30000));
     const paths = new Array(chunks.length);
     // Double-buffer: live chunk page (blobChunkPaths) কখনো in-place overwrite
     // নয় — আগের generation-এর page-এ (blobAltChunkPaths) লেখা হয়, সব chunk
@@ -2185,13 +2260,26 @@ async function pushBlob() {
         if (lastErr) throw lastErr;
       }
     };
-    await Promise.all([worker(), worker(), worker(), worker(), worker(), worker()]);
+    // একসাথে 3টা — 6টা parallel createPage-এ Telegraph flood limit ধরে
+    // যেত, তখন পুরো save ব্যর্থ হতো।
+    await Promise.all([worker(), worker(), worker()]);
     const manifestObj = { v: 2, app: 'fire-diamond', chunks: paths, altChunks: blobChunkPaths,
       sha: crypto.createHash('sha256').update(enc).digest('hex'), at: new Date().toISOString() };
     if (blobPrevBackup) manifestObj.prevBackup = blobPrevBackup;
     const manifest = JSON.stringify(manifestObj);
-    await blobApi('POST', '/editPage/' + encodeURIComponent(blobManifestPath),
-      { access_token: blobToken, title: 'FIRE Data', content: JSON.stringify([{ tag: 'p', children: [manifest] }]), return_content: 'false' });
+    try {
+      await blobApi('POST', '/editPage/' + encodeURIComponent(blobManifestPath),
+        { access_token: blobToken, title: 'FIRE Data', content: JSON.stringify([{ tag: 'p', children: [manifest] }]), return_content: 'false' });
+    } catch (e) {
+      if (e && e.blobCode === 'PAGE_ACCESS_DENIED' && !blobMigratedId) {
+        // Manifest page অন্য account-এর — নতুন store বানিয়ে সেখানে লেখো।
+        // Chunk page গুলা public, নতুন manifest সেগুলোর দিকেই ইশারা করবে।
+        await migrateBlobStore();
+        blobTokenChecked = true;
+        await blobApi('POST', '/editPage/' + encodeURIComponent(blobManifestPath),
+          { access_token: blobToken, title: 'FIRE Data', content: JSON.stringify([{ tag: 'p', children: [manifest] }]), return_content: 'false' });
+      } else throw e;
+    }
     blobAltChunkPaths = blobChunkPaths;
     blobChunkPaths = paths;
     storage.ok = true; storage.error = null; storage.lastPush = new Date().toISOString();
@@ -2262,6 +2350,165 @@ function applySnapshot(snap) {
   loadLocal(); loadUsers(); loadPayments(); loadOrders(); loadSupportReports(); loadSmsPayments();
   fftSyncLoaded = false; loadFftSync();
 }
+// ===== Salvage: corrupted blob থেকে যতটা data ফেরানো যায় =====
+// Manifest-এর live chunk মিশে গেলেও আগের generation (altChunks) বা
+// prevBackup-এর chunk অক্ষত থাকতে পারে। সব candidate চেষ্টা করা হয়;
+// AES-GCM tag মিললেই data অক্ষত ধরা হয়।
+async function trySnapFromPaths(paths) {
+  if (!Array.isArray(paths) || !paths.length) return null;
+  let enc;
+  try { enc = (await fetchChunkTexts(paths)).join(''); } catch (e) { return null; }
+  let snap = tryDecryptSnapshot(enc);
+  if (snap) return snap;
+  const cut = enc.indexOf('}');
+  if (cut > 0 && cut < enc.length - 1) return tryDecryptSnapshot(enc.slice(0, cut + 1));
+  return null;
+}
+async function salvageSnapshot(manifest) {
+  if (!manifest) return null;
+  const tries = [];
+  if (Array.isArray(manifest.chunks)) tries.push(manifest.chunks);
+  if (Array.isArray(manifest.altChunks)) tries.push(manifest.altChunks);
+  // live + alt মিশিয়ে: ছোট generation-এর বাড়তি trailing chunk বাদ দিয়ে
+  if (Array.isArray(manifest.chunks) && Array.isArray(manifest.altChunks) && manifest.altChunks.length) {
+    tries.push(manifest.altChunks.concat(manifest.chunks.slice(manifest.altChunks.length)));
+    tries.push(manifest.chunks.concat(manifest.altChunks.slice(manifest.chunks.length)));
+  }
+  for (const paths of tries) {
+    const snap = await trySnapFromPaths(paths);
+    if (snap) return snap;
+  }
+  const prev = manifest.prevBackup && typeof manifest.prevBackup === 'object' ? manifest.prevBackup : blobPrevBackup;
+  if (prev && prev.manifest) {
+    try {
+      const bmText = blobPageText(await blobApi('GET', '/getPage/' + encodeURIComponent(prev.manifest) + '?return_content=true'));
+      const bm = JSON.parse(bmText);
+      let snap = await trySnapFromPaths(bm.chunks);
+      if (snap) return snap;
+      if (bm.origManifest) {
+        const om = JSON.parse(bm.origManifest);
+        snap = await trySnapFromPaths(om.chunks) || await trySnapFromPaths(om.altChunks);
+        if (snap) return snap;
+      }
+    } catch (e) {}
+  }
+  return null;
+}
+// Snapshot-এর data এখনকার memory-র সাথে মেশানো — এখনকার নতুন data মুছে
+// নয়। Wallet: snapshot balance-ই ভিত্তি, তার পরে credit হওয়া (snapshot-এ
+// নেই এমন) completed Add Money যোগ হয় — double credit নয়।
+function mergeSnapshot(snap) {
+  const summary = { users: 0, payments: 0, orders: 0, balance: 0 };
+  if (!snap || typeof snap !== 'object') return summary;
+  try {
+    fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+    const ups = snap.uploads && typeof snap.uploads === 'object' ? snap.uploads : {};
+    Object.keys(ups).forEach(function (n) {
+      if (SAFE_FILE.test(n) && typeof ups[n] === 'string' && !fs.existsSync(path.join(UPLOAD_DIR, n))) {
+        fs.writeFileSync(path.join(UPLOAD_DIR, n), Buffer.from(ups[n], 'base64'));
+      }
+    });
+  } catch (e) {}
+  const cfgEmpty = !config.logo && !config.ffBanner && !config.images && !config.prod && !config.texts && !config.banners;
+  if (cfgEmpty && snap.config) { writeLocalConfig(snap.config); loadLocal(); }
+  const snapPayIds = {};
+  (Array.isArray(snap.payments) ? snap.payments : []).forEach(function (p) {
+    if (!p || !p.invoice_id) return;
+    snapPayIds[p.invoice_id] = true;
+    if (!payments.some(function (x) { return x.invoice_id === p.invoice_id; })) {
+      payments.push(p); summary.payments++;
+    }
+  });
+  (Array.isArray(snap.orders) ? snap.orders : []).forEach(function (o) {
+    if (!o || !o.id) return;
+    if (!orders.some(function (x) { return x.id === o.id; })) { orders.push(o); summary.orders++; }
+  });
+  (Array.isArray(snap.users) ? snap.users : []).forEach(function (su) {
+    if (!su || (!su.sub && !su.email)) return;
+    let u = (su.sub && users.filter(function (x) { return x.sub === su.sub; })[0]) ||
+            (su.email && users.filter(function (x) { return (x.email || '').toLowerCase() === String(su.email).toLowerCase(); })[0]) || null;
+    if (!u) { users.push(su); summary.users++; return; }
+    // এখনকার record-এ snapshot-এর পরের credit থাকতে পারে: snapshot balance
+    // + snapshot-এ নেই এমন completed Add Money (এই user-এর) = সঠিক balance।
+    const extra = payments.filter(function (p) {
+      return p.status === 'COMPLETED' && p.purpose !== 'order' && !snapPayIds[p.invoice_id] &&
+        ((su.sub && p.sub === su.sub) || (su.email && (p.email || '').toLowerCase() === String(su.email).toLowerCase()));
+    }).reduce(function (s, p) { return s + (Number(p.amount) || 0); }, 0);
+    const restored = Math.round((userBalance(su) + extra) * 100) / 100;
+    if (restored > userBalance(u)) u.balance = restored;
+    if (!u.sub && su.sub) u.sub = su.sub;
+    if (!u.name && su.name) u.name = su.name;
+    if (!u.email && su.email) u.email = su.email;
+    if (!u.passHash && su.passHash) { u.passHash = su.passHash; u.username = su.username || u.username; }
+  });
+  mergeDuplicateUsers();
+  summary.balance = Math.round(users.reduce(function (s, u) { return s + userBalance(u); }, 0) * 100) / 100;
+  saveUsersLocal(); savePaymentsLocal(); saveOrdersLocal();
+  return summary;
+}
+// KS Pay-তে completed payment থেকে হারানো wallet/payment record ফিরিয়ে আনা।
+// KS Pay-র list API লাগে (GET /api/v1/payments) — না থাকলে স্পষ্ট error।
+async function restoreFromKsPay() {
+  const summary = { checked: 0, restored: 0, credited: 0, skipped: 0, ordersMissing: 0 };
+  if (!ksPayConfigured()) throw new Error('KS Pay configured না — wallet ফিরিয়ে আনা যাবে না');
+  let list;
+  try {
+    list = await ksPayFetch('GET', '/api/v1/payments?status=completed&limit=200', null);
+  } catch (e) {
+    throw new Error('KS Pay থেকে payment list আনা যায়নি — KS Pay-র নতুন version deploy হয়েছে কিনা দেখুন, তারপর আবার চেষ্টা করুন');
+  }
+  const items = Array.isArray(list && list.payments) ? list.payments : [];
+  for (const v of items) {
+    const ref = String(v.order_id || '');
+    if (ref.indexOf('FIRE-') !== 0) continue; // অন্য site-এর payment নয়
+    summary.checked++;
+    const inv = String(v.payment_id || '');
+    if (!inv) continue;
+    const existing = payments.filter(function (x) { return x.invoice_id === inv; })[0];
+    if (existing && existing.status === 'COMPLETED') { summary.skipped++; continue; }
+    const got = await ensureKsPayRec(inv);
+    if (!got.rec) { summary.skipped++; continue; }
+    const rec = got.rec;
+    if (rec.status === 'COMPLETED') { summary.skipped++; continue; }
+    const vv = got.v || v;
+    const r = applyKsPayPayment(rec, {
+      amount: vv.amount, trx_id: vv.trx_id || vv.transaction_id,
+      sender_number: vv.sender_number, payment_method: vv.payment_method
+    });
+    if (r && r.ok) {
+      rec.recovered_at = Date.now();
+      savePayments();
+      summary.restored++;
+      if (r.credited) summary.credited = Math.round((summary.credited + r.credited) * 100) / 100;
+      if (rec.purpose === 'order' && !orders.some(function (x) { return x.id === rec.order_id; })) summary.ordersMissing++;
+    } else summary.skipped++;
+  }
+  scheduleBlobPush(300);
+  return summary;
+}
+let restorePromise = null;
+function restoreWalletData() {
+  if (!restorePromise) {
+    restorePromise = restoreWalletDataOnce().finally(function () { restorePromise = null; });
+  }
+  return restorePromise;
+}
+async function restoreWalletDataOnce() {
+  const out = { salvage: null, kspay: null };
+  if (USE_BLOB) {
+    try {
+      const manifestText = blobPageText(await blobApi('GET', '/getPage/' + encodeURIComponent(blobManifestPath) + '?return_content=true'));
+      let manifest = null;
+      try { manifest = JSON.parse(manifestText); } catch (e) {}
+      if (manifest && manifest.prevBackup) blobPrevBackup = manifest.prevBackup;
+      const snap = await salvageSnapshot(manifest);
+      if (snap) out.salvage = mergeSnapshot(snap);
+    } catch (e) { out.salvageError = e.message || String(e); }
+  }
+  out.kspay = await restoreFromKsPay();
+  scheduleBlobPush(300);
+  return out;
+}
 function blockBlob(error, recoverable) {
   blobBlocked = true;
   blobRecoverable = !!recoverable;
@@ -2310,6 +2557,12 @@ async function loadBlob() {
     }
   }
   if (!snap) {
+    // Live chunk মিশে গেলেও আগের generation (altChunks) / prevBackup
+    // অক্ষত থাকতে পারে — blocked করার আগে সব salvage চেষ্টা।
+    snap = await salvageSnapshot(manifest);
+    if (snap) salvaged = true;
+  }
+  if (!snap) {
     if (!shaOk) return blockBlob('Saved data মিলছে না (অর্ধেক save?) — Admin থেকে Recover চাপলে পুরনো data backup রেখে এখনকার site data দিয়ে save আবার চালু হবে', true);
     return blockBlob('Saved data decrypt হয়নি (FFX_PASS/FIRE_DATA_KEY বদলেছে?) — Admin থেকে Recover চাপলে পুরনো data backup রেখে এখনকার site data দিয়ে save আবার চালু হবে', true);
   }
@@ -2341,50 +2594,47 @@ function recoverBlob() {
   return blobRecoverPromise;
 }
 async function recoverBlobOnce() {
-  // Admin-এর explicit Recover: corrupted blob আগে হুবহু backup copy করে রাখা
-  // হয় (নতুন Telegraph page-এ), backup সফল না হলে কিছুই overwrite হয় না।
-  // তারপর manifest-এ recovering marker (backup-এর ঠিকানাসহ) বসিয়ে এখনকার
-  // site data নতুন chunk-এ push হয় — মাঝপথে restart হলেও marker দেখে
-  // seed push আবার হবে, backup-এর ঠিকানা হারাবে না।
+  // Admin-এর explicit Recover:
+  // 1) আগে salvage — alt generation/prevBackup থেকে data ফিরলে memory-তে
+  //    merge হয়, যাতে ফাঁকা memory দিয়ে পুরনো data overwrite না হয়।
+  // 2) Corrupted blob-এর backup একটাই page-এ (manifest + chunk page-এর
+  //    ঠিকানা)। আগে প্রতিটা chunk copy করে শত শত createPage parallel
+  //    যেত — Telegraph flood limit ধরে Recover বারবার ব্যর্থ হতো। Chunk
+  //    page গুলা public আর Recover-এর পর আর কখনো edit হয় না (নতুন push
+  //    fresh page-এ যায়), তাই ঠিকানা রাখলেই backup অক্ষত থাকে।
+  // 3) Manifest-এ recovering marker বসিয়ে এখনকার (merge করা) data push।
   if (!USE_BLOB) throw new Error('Data-save (blob) চালু নেই');
   if (!blobBlocked || !blobRecoverable) throw new Error('Recover দরকার নেই — data-save ঠিক আছে');
   const manifestText = blobPageText(await blobApi('GET', '/getPage/' + encodeURIComponent(blobManifestPath) + '?return_content=true'));
   let manifest = null;
   try { manifest = JSON.parse(manifestText); } catch (e) {}
-  const chunkPaths = (manifest && Array.isArray(manifest.chunks)) ? manifest.chunks : [];
-  const chunkTexts = chunkPaths.length ? await fetchChunkTexts(chunkPaths) : [];
-  const backupPaths = new Array(chunkTexts.length);
-  let nextIdx = 0;
-  const worker = async function () {
-    while (nextIdx < chunkTexts.length) {
-      const i = nextIdx++;
-      const content = JSON.stringify([{ tag: 'p', children: [chunkTexts[i]] }]);
-      let lastErr = null;
-      for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-          const res = await blobApi('POST', '/createPage',
-            { access_token: blobToken, title: 'FIRE Data Backup', content: content, return_content: 'false' });
-          backupPaths[i] = res.path;
-          lastErr = null; break;
-        } catch (e) {
-          lastErr = e;
-          if (attempt < 2) await new Promise(function (r) { setTimeout(r, 1500 * (attempt + 1)); });
-        }
-      }
-      if (lastErr) throw lastErr;
-    }
-  };
-  await Promise.all([worker(), worker(), worker(), worker(), worker(), worker()]);
-  const backupManifest = JSON.stringify({ v: 1, app: 'fire-diamond-backup', at: new Date().toISOString(),
-    origManifest: manifestText, chunks: backupPaths,
-    sha: crypto.createHash('sha256').update(chunkTexts.join('')).digest('hex') });
+  if (manifest && manifest.prevBackup) blobPrevBackup = manifest.prevBackup;
+  const snap = await salvageSnapshot(manifest);
+  if (snap) {
+    const merged = mergeSnapshot(snap);
+    console.log('[data-save] salvage থেকে data ফিরেছে: users+' + merged.users + ' payments+' + merged.payments + ' orders+' + merged.orders);
+  }
+  await ensureBlobToken();
+  const backupManifest = JSON.stringify({ v: 2, app: 'fire-diamond-backup', at: new Date().toISOString(),
+    origManifest: manifestText,
+    chunks: (manifest && Array.isArray(manifest.chunks)) ? manifest.chunks : [],
+    altChunks: (manifest && Array.isArray(manifest.altChunks)) ? manifest.altChunks : [] });
   const bm = await blobApi('POST', '/createPage',
     { access_token: blobToken, title: 'FIRE Data Backup', content: JSON.stringify([{ tag: 'p', children: [backupManifest] }]), return_content: 'false' });
   blobPrevBackup = { manifest: bm.path, at: new Date().toISOString() };
   const marker = JSON.stringify({ v: 2, app: 'fire-diamond', chunks: [], recovering: true,
     prevBackup: blobPrevBackup, at: new Date().toISOString() });
-  await blobApi('POST', '/editPage/' + encodeURIComponent(blobManifestPath),
-    { access_token: blobToken, title: 'FIRE Data', content: JSON.stringify([{ tag: 'p', children: [marker] }]), return_content: 'false' });
+  try {
+    await blobApi('POST', '/editPage/' + encodeURIComponent(blobManifestPath),
+      { access_token: blobToken, title: 'FIRE Data', content: JSON.stringify([{ tag: 'p', children: [marker] }]), return_content: 'false' });
+  } catch (e) {
+    if (e && e.blobCode === 'PAGE_ACCESS_DENIED' && !blobMigratedId) {
+      await migrateBlobStore();
+      blobTokenChecked = true;
+      await blobApi('POST', '/editPage/' + encodeURIComponent(blobManifestPath),
+        { access_token: blobToken, title: 'FIRE Data', content: JSON.stringify([{ tag: 'p', children: [marker] }]), return_content: 'false' });
+    } else throw e;
+  }
   blobChunkPaths = []; blobAltChunkPaths = [];
   blobBlocked = false; blobRecoverable = false; blobReady = true;
   storage.error = null;
@@ -2657,7 +2907,7 @@ function applyTexts(html, inj) {
   if (T.contactEmail) html = html.split('mailto:support@firediamondbd.com').join('mailto:' + esc(T.contactEmail));
   if (T.contactPhone && /^\+?[0-9\- ]{6,}$/.test(T.contactPhone)) html = html.replace('<a href="#" aria-label="WhatsApp / Phone">', '<a href="https://wa.me/' + T.contactPhone.replace(/[^0-9]/g, '').replace(/^0/, '880') + '" target="_blank" rel="noopener noreferrer" aria-label="WhatsApp / Phone">');
   const botLogoFile = imgGet(config, 'botLogo');
-  inj.push('window.__BOT = ' + JSON.stringify({ name: T.botName || 'Fire Bot', welcome: T.botWelcome || '', logo: botLogoFile ? '/uploads/' + botLogoFile : '' }).replace(/</g, '\\u003c') + ';');
+  inj.push('window.__BOT = ' + JSON.stringify({ name: T.botName || 'Fire Bot', welcome: T.botWelcome || '', logo: (botLogoFile && fs.existsSync(path.join(UPLOAD_DIR, botLogoFile))) ? '/uploads/' + botLogoFile : '' }).replace(/</g, '\\u003c') + ';');
   if (T.playUrl) html = html.replace('<a class="play" href="#">', '<a class="play" href="' + esc(T.playUrl) + '" target="_blank" rel="noopener noreferrer">');
   return html;
 }
@@ -2702,7 +2952,7 @@ function applySiteConfig(html) {
 const SEO_TITLE = 'FireDiamondBD – Free Fire Diamond Top Up BD';
 const SEO_DESC = 'Free Fire diamond top up Bangladesh — UID topup, weekly/monthly, UniPin, TikTok coin, IMO diamonds at FireDiamondBD. বিকাশ/নগদ পেমেন্ট, দ্রুত ডেলিভারি।';
 function seoLogoUrl() {
-  return (config.logo && SAFE_FILE.test(config.logo))
+  return (config.logo && SAFE_FILE.test(config.logo) && fs.existsSync(path.join(UPLOAD_DIR, config.logo)))
     ? SITE_URL + '/uploads/' + config.logo
     : SITE_URL + '/Main%20logo.jpg';
 }
@@ -2828,7 +3078,21 @@ function getHomePage(cb) {
       if (e2) return cb(null);
       IMG_KEYS.forEach(function (k) {
         const f = imgGet(config, k);
-        if (f) html = html.split(IMAGES[k].file).join('/uploads/' + f);
+        // Upload file disk-এ না থাকলে (data-save blocked + restart) ভাঙা
+        // /uploads/ path বসানো যাবে না — default ছবি/logo-ই থাকবে।
+        if (!f || !fs.existsSync(path.join(UPLOAD_DIR, f))) return;
+        if (k === 'logo') {
+          // Header/footer logo আলাদা করে বদলাও: 'Main logo.jpg' নামটা
+          // Mobile Legends/Roblox card-ও share করে, সব জায়গায় বদলালে
+          // logo বসালে card-এর ছবিও logo হয়ে যেত (আর উল্টোটাও)।
+          html = html.replace(/<img[^>]*data-site-logo[^>]*>/g, function (tag) {
+            return tag.replace(/src="[^"]*"/, 'src="/uploads/' + f + '"');
+          });
+          html = html.split('href="Main logo.jpg"').join('href="/uploads/' + f + '"');
+          return;
+        }
+        if (IMAGES[k].file === 'Main logo.jpg') return; // ml/rb: header logo ছোঁয়া যাবে না
+        html = html.split(IMAGES[k].file).join('/uploads/' + f);
       });
       html = applySeo(applySiteConfig(html));
       const raw = Buffer.from(html, 'utf8');
@@ -3045,7 +3309,7 @@ function currentView() {
     quickCustom: !!config.quick,
     paymentMethods: getPaymentMethods(),
     maxBanners: MAX_BANNERS,
-    storage: { mode: storage.mode, ok: storage.ok, error: storage.error, repo: storage.repo, branch: storage.branch, lastPush: storage.lastPush || null, recoverable: !!blobRecoverable },
+    storage: { mode: storage.mode, ok: storage.ok, error: storage.error, repo: storage.repo, branch: storage.branch, lastPush: storage.lastPush || null, recoverable: !!blobRecoverable, migratedId: blobMigratedId },
     persistent: USE_GH || USE_BLOB || !!process.env.DATA_DIR
   };
 }
@@ -4035,6 +4299,13 @@ async function handleApi(req, res, pathname) {
       if (!body || body.confirm !== true) return sendJson(res, 400, { error: 'নিশ্চিত করে Recover চাপুন' });
       await recoverBlob();
       return sendJson(res, 200, currentView());
+    }
+
+    if (req.method === 'POST' && pathname === '/api/admin/storage/restore-wallet') {
+      const body = await readJson(req, 4096);
+      if (!body || body.confirm !== true) return sendJson(res, 400, { error: 'নিশ্চিত করে চাপুন' });
+      const summary = await restoreWalletData();
+      return sendJson(res, 200, Object.assign(currentView(), { restore: summary }));
     }
 
     return sendJson(res, 404, { error: 'Not found' });

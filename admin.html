@@ -934,7 +934,8 @@ function notifyGh(){
   var st=state.cfg.storage||{},g=$('#gh');
   clearTimeout(ghT);
   var ok=st.mode==='github'&&st.ok,bad=st.mode==='github'&&!st.ok,msg;
-  if(st.mode==='blob'&&st.error){bad=true;msg='⚠️ Data save হচ্ছে না: '+esc(st.error)+' — ছবি/change restart-এ হারিয়ে যেতে পারে।'+(st.recoverable?'<br><button type="button" class="rc">পুরনো data backup রেখে Recover করুন</button>':'')}
+  if(st.mode==='blob'&&st.error){bad=true;msg='⚠️ Data save হচ্ছে না: '+esc(st.error)+' — ছবি/change restart-এ হারিয়ে যেতে পারে।'+(st.recoverable?'<br><button type="button" class="rc">পুরনো data backup রেখে Recover করুন</button>':'')+'<br><button type="button" class="rsw">হারানো wallet/payment ফিরাইয়া আনুন</button>'}
+  if(st.migratedId){bad=true;msg='⚠️ নতুন data store বানানো হয়েছে। Render Environment-এ FIRE_DATA_ID-র মান বদলে এইটা বসান, নাহলে restart-এ আবার পুরনো store-এ ফিরে যাবে:<br><input readonly value="'+esc(st.migratedId)+'" style="width:100%" onclick="this.select()">'}
   else if(st.mode==='blob'){ok=true;msg='সব change আর ছবি data-save-এ সুরক্ষিতভাবে সেভ হচ্ছে ✅';}
   else if(ok)msg='All changes are being saved to GitHub <b>('+esc(st.repo)+' • '+esc(st.branch)+')</b>';
   else if(bad)msg='GitHub is not connected: '+esc(st.error||'Unknown error')+'<br><button type="button" class="rt">Try again</button>';
@@ -970,6 +971,30 @@ function notifyGh(){
         err.textContent='Recover হয়নি: '+e.message+' — আবার চেষ্টা করুন।';
         toast(e.message,'bad');
         yes.disabled=false;no.disabled=false;yes.textContent='হ্যাঁ, Recover করুন';
+      }
+    };
+  };
+  var rsw=$('.rsw',g);
+  if(rsw)rsw.onclick=function(){
+    clearTimeout(ghT);
+    var gt=$('.gt',g);
+    gt.innerHTML='পুরনো saved data আর KS Pay-র completed payment থেকে হারানো wallet/payment ফিরাইয়া আনা হবে। একই টাকা দুইবার যোগ হবে না।<br>'
+      +'<button type="button" class="rswy">হ্যাঁ, ফিরাইয়া আনুন</button>'
+      +'<button type="button" class="rswn">বাতিল</button>'
+      +'<div class="rcerr"></div>';
+    var yes=$('.rswy',gt),no=$('.rswn',gt),err=$('.rcerr',gt);
+    no.onclick=function(){notifyGh()};
+    yes.onclick=async function(){
+      yes.disabled=true;no.disabled=true;err.textContent='';
+      yes.textContent='ফিরাইয়া আনা হচ্ছে...';
+      try{var d=await api('/api/admin/storage/restore-wallet',{confirm:true});state.cfg=d;show(state.tab);
+        var r=d.restore||{},k=r.kspay||{},sv=r.salvage||{};
+        toast('Wallet ফিরাইয়া আনা হয়েছে ✅ KS Pay থেকে '+((k.restored||0))+'টা payment, ৳'+((k.credited||0))+' যোগ'+(sv.users?' • পুরনো data থেকে '+(sv.users||0)+' user, '+(sv.payments||0)+' payment':''),'ok');
+        notifyGh();}
+      catch(e){
+        err.textContent='ফিরাইয়া আনা হয়নি: '+e.message+' — আবার চেষ্টা করুন।';
+        toast(e.message,'bad');
+        yes.disabled=false;no.disabled=false;yes.textContent='হ্যাঁ, ফিরাইয়া আনুন';
       }
     };
   };
