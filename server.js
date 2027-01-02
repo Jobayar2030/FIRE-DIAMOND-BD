@@ -2331,7 +2331,16 @@ async function loadBlob() {
   return 'loaded';
 }
 
-async function recoverBlob() {
+let blobRecoverPromise = null;
+function recoverBlob() {
+  // Double click / দুইটা request একসাথে এলে Recover একবারই চলবে —
+  // দুইবার backup/overwrite নয়, দুইজনই একই ফল পাবে।
+  if (!blobRecoverPromise) {
+    blobRecoverPromise = recoverBlobOnce().finally(function () { blobRecoverPromise = null; });
+  }
+  return blobRecoverPromise;
+}
+async function recoverBlobOnce() {
   // Admin-এর explicit Recover: corrupted blob আগে হুবহু backup copy করে রাখা
   // হয় (নতুন Telegraph page-এ), backup সফল না হলে কিছুই overwrite হয় না।
   // তারপর manifest-এ recovering marker (backup-এর ঠিকানাসহ) বসিয়ে এখনকার
