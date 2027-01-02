@@ -145,10 +145,15 @@ main.sm{max-width:520px;padding:0}
 #gh .gx{width:24px;height:24px;border:0;background:rgba(0,0,0,.06);color:inherit;border-radius:50%;display:grid;place-items:center;cursor:pointer;flex-shrink:0}
 #gh .gx svg.i{width:12px;height:12px;margin:0}
 #gh .rt{margin-top:6px;height:30px;padding:0 12px;border-radius:9px;border:1.5px solid currentColor;background:#fff;color:inherit;font-weight:700;font-size:12px;cursor:pointer}
-#gh .rc,#gh .rcy,#gh .rcn{margin-top:8px;min-height:40px;padding:8px 14px;border-radius:10px;border:1.5px solid currentColor;background:#fff;color:inherit;font-weight:800;font-size:13px;cursor:pointer}
+#gh .rc,#gh .rcy,#gh .rcn,#gh .rsw,#gh .rswy,#gh .rswn{margin-top:8px;min-height:40px;padding:8px 14px;border-radius:10px;border:1.5px solid currentColor;background:#fff;color:inherit;font-weight:800;font-size:13px;cursor:pointer}
 #gh .rcy{background:#dc2626;border-color:#dc2626;color:#fff;margin-right:8px}
-#gh .rc:disabled,#gh .rcy:disabled,#gh .rcn:disabled{opacity:.55;cursor:wait}
-#gh .rcerr{margin-top:8px;font-weight:700}
+#gh .rswy{background:#0284c7;border-color:#0284c7;color:#fff;margin-right:8px}
+#gh .rc:disabled,#gh .rcy:disabled,#gh .rcn:disabled,#gh .rsw:disabled,#gh .rswy:disabled,#gh .rswn:disabled{opacity:.55;cursor:wait}
+#gh .rcerr,.rsw-box .rcerr{margin-top:8px;font-weight:700}
+.rsw-box{margin:0 0 10px;font-size:13px;line-height:1.55}
+.rsw-box .rswy,.rsw-box .rswn{min-height:40px;padding:8px 14px;border-radius:10px;border:1.5px solid #0284c7;background:#fff;color:#0284c7;font-weight:800;font-size:13px;cursor:pointer;margin-top:8px}
+.rsw-box .rswy{background:#0284c7;color:#fff;margin-right:8px}
+.rsw-box .rswy:disabled,.rsw-box .rswn:disabled{opacity:.55;cursor:wait}
 
 .fab{position:fixed;left:14px;bottom:calc(env(safe-area-inset-bottom,0px) + 14px);width:44px;height:44px;border-radius:50%;border:1.5px solid var(--bd);background:#fff;color:var(--v);display:grid;place-items:center;cursor:pointer;z-index:30;box-shadow:0 10px 24px -8px rgba(0,87,184,.5)}
 .fab:active{transform:scale(.94)}
@@ -578,7 +583,8 @@ async function renderFftSync(root){
 }
 async function renderUsers(root){
   var box=document.createElement('div');root.appendChild(box);
-  box.innerHTML='<div class="sc"><div class="sc-h"><span class="sc-ic">'+icon('user')+'</span><div class="sc-t">Users<small>Google দিয়ে যারা লগইন করেছে</small></div></div><div class="u-list">লোড হচ্ছে…</div></div>';
+  box.innerHTML='<div class="sc"><div class="sc-h"><span class="sc-ic">'+icon('user')+'</span><div class="sc-t">Users<small>Google দিয়ে যারা লগইন করেছে</small></div></div><div class="u-act"><button type="button" class="btn sm rsw-open">হারানো wallet/payment ফিরাইয়া আনুন</button></div><div class="rsw-box"></div><div class="u-list">লোড হচ্ছে…</div></div>';
+  bindRestoreWallet(box,function(){renderUsers(root)});
   var list=box.querySelector('.u-list');
   try{
     var d=await api('/api/admin/users');
@@ -606,7 +612,8 @@ async function renderUsers(root){
 
 async function renderPayments(root){
   var box=document.createElement('div');root.appendChild(box);
-  box.innerHTML='<div class="sc"><div class="sc-h"><span class="sc-ic">'+icon('wal')+'</span><div class="sc-t">Payments<small>Add Money পেমেন্টের রেকর্ড</small></div></div><div class="u-list">লোড হচ্ছে…</div></div>';
+  box.innerHTML='<div class="sc"><div class="sc-h"><span class="sc-ic">'+icon('wal')+'</span><div class="sc-t">Payments<small>Add Money পেমেন্টের রেকর্ড</small></div></div><div class="u-act"><button type="button" class="btn sm rsw-open">হারানো wallet/payment ফিরাইয়া আনুন</button></div><div class="rsw-box"></div><div class="u-list">লোড হচ্ছে…</div></div>';
+  bindRestoreWallet(box,function(){renderPayments(root)});
   var list=box.querySelector('.u-list');
   try{
     var d=await api('/api/admin/payments');
@@ -930,13 +937,44 @@ async function renderPayMethods(root){
 }
 
 function hideGh(){clearTimeout(ghT);var g=$('#gh');if(g)g.classList.remove('show')}
+// হারানো wallet/payment ফিরাইয়া আনা — লাল warning, সবুজ banner, Users আর
+// Payments সব জায়গা থেকে একই inline confirm। Native confirm() নয়।
+function askRestoreWallet(box,onCancel,onDone){
+  clearTimeout(ghT);
+  box.innerHTML='পুরনো saved data আর KS Pay-র completed payment থেকে হারানো wallet/payment ফিরাইয়া আনা হবে। একই টাকা দুইবার যোগ হবে না।<br>'
+    +'<button type="button" class="rswy">হ্যাঁ, ফিরাইয়া আনুন</button>'
+    +'<button type="button" class="rswn">বাতিল</button>'
+    +'<div class="rcerr"></div>';
+  var yes=$('.rswy',box),no=$('.rswn',box),err=$('.rcerr',box);
+  no.onclick=function(){if(onCancel)onCancel()};
+  yes.onclick=async function(){
+    yes.disabled=true;no.disabled=true;err.textContent='';
+    yes.textContent='ফিরাইয়া আনা হচ্ছে...';
+    try{var d=await api('/api/admin/storage/restore-wallet',{confirm:true});state.cfg=d;
+      var r=d.restore||{},k=r.kspay||{},sv=r.salvage||{};
+      toast('Wallet ফিরাইয়া আনা হয়েছে ✅ KS Pay থেকে '+((k.restored||0))+'টা payment, ৳'+((k.credited||0))+' যোগ'+(sv.users?' • পুরনো data থেকে '+(sv.users||0)+' user, '+(sv.payments||0)+' payment':''),'ok');
+      if(onDone)onDone();}
+    catch(e){
+      err.textContent='ফিরাইয়া আনা হয়নি: '+e.message+' — আবার চেষ্টা করুন।';
+      toast(e.message,'bad');
+      yes.disabled=false;no.disabled=false;yes.textContent='হ্যাঁ, ফিরাইয়া আনুন';
+    }
+  };
+}
+function bindRestoreWallet(scope,onDone){
+  var b=$('.rsw-open',scope);if(!b)return;
+  b.onclick=function(){
+    var box=$('.rsw-box',scope);if(!box)return;
+    askRestoreWallet(box,function(){box.innerHTML=''},onDone);
+  };
+}
 function notifyGh(){
   var st=state.cfg.storage||{},g=$('#gh');
   clearTimeout(ghT);
   var ok=st.mode==='github'&&st.ok,bad=st.mode==='github'&&!st.ok,msg;
   if(st.mode==='blob'&&st.error){bad=true;msg='⚠️ Data save হচ্ছে না: '+esc(st.error)+' — ছবি/change restart-এ হারিয়ে যেতে পারে।'+(st.recoverable?'<br><button type="button" class="rc">পুরনো data backup রেখে Recover করুন</button>':'')+'<br><button type="button" class="rsw">হারানো wallet/payment ফিরাইয়া আনুন</button>'}
   if(st.migratedId){bad=true;msg='⚠️ নতুন data store বানানো হয়েছে। Render Environment-এ FIRE_DATA_ID-র মান বদলে এইটা বসান, নাহলে restart-এ আবার পুরনো store-এ ফিরে যাবে:<br><input readonly value="'+esc(st.migratedId)+'" style="width:100%" onclick="this.select()">'}
-  else if(st.mode==='blob'){ok=true;msg='সব change আর ছবি data-save-এ সুরক্ষিতভাবে সেভ হচ্ছে ✅';}
+  else if(st.mode==='blob'){ok=true;msg='সব change আর ছবি data-save-এ সুরক্ষিতভাবে সেভ হচ্ছে ✅<br><button type="button" class="rsw">হারানো wallet/payment ফিরাইয়া আনুন</button>';}
   else if(ok)msg='All changes are being saved to GitHub <b>('+esc(st.repo)+' • '+esc(st.branch)+')</b>';
   else if(bad)msg='GitHub is not connected: '+esc(st.error||'Unknown error')+'<br><button type="button" class="rt">Try again</button>';
   else msg='GitHub is not linked. Add <b>FFX-G</b> (GitHub token) in the Render environment to save all changes to GitHub. For now changes are saved on the server and may be lost on restart or deploy.';
@@ -976,31 +1014,13 @@ function notifyGh(){
   };
   var rsw=$('.rsw',g);
   if(rsw)rsw.onclick=function(){
-    clearTimeout(ghT);
-    var gt=$('.gt',g);
-    gt.innerHTML='পুরনো saved data আর KS Pay-র completed payment থেকে হারানো wallet/payment ফিরাইয়া আনা হবে। একই টাকা দুইবার যোগ হবে না।<br>'
-      +'<button type="button" class="rswy">হ্যাঁ, ফিরাইয়া আনুন</button>'
-      +'<button type="button" class="rswn">বাতিল</button>'
-      +'<div class="rcerr"></div>';
-    var yes=$('.rswy',gt),no=$('.rswn',gt),err=$('.rcerr',gt);
-    no.onclick=function(){notifyGh()};
-    yes.onclick=async function(){
-      yes.disabled=true;no.disabled=true;err.textContent='';
-      yes.textContent='ফিরাইয়া আনা হচ্ছে...';
-      try{var d=await api('/api/admin/storage/restore-wallet',{confirm:true});state.cfg=d;show(state.tab);
-        var r=d.restore||{},k=r.kspay||{},sv=r.salvage||{};
-        toast('Wallet ফিরাইয়া আনা হয়েছে ✅ KS Pay থেকে '+((k.restored||0))+'টা payment, ৳'+((k.credited||0))+' যোগ'+(sv.users?' • পুরনো data থেকে '+(sv.users||0)+' user, '+(sv.payments||0)+' payment':''),'ok');
-        notifyGh();}
-      catch(e){
-        err.textContent='ফিরাইয়া আনা হয়নি: '+e.message+' — আবার চেষ্টা করুন।';
-        toast(e.message,'bad');
-        yes.disabled=false;no.disabled=false;yes.textContent='হ্যাঁ, ফিরাইয়া আনুন';
-      }
-    };
+    askRestoreWallet($('.gt',g),function(){notifyGh()},function(){show(state.tab);notifyGh()});
   };
   void g.offsetWidth;
   setTimeout(function(){g.classList.add('show')},60);
-  if(!bad)ghT=setTimeout(hideGh,ok?4000:9000);
+  // Restore button থাকলে banner নিজে নিজে লুকাবে না — নাহলে সবুজ অবস্থায়
+  // button চাপার আগেই হারিয়ে যেত। X চেপে বন্ধ করা যাবে।
+  if(!bad&&!$('.rsw',g))ghT=setTimeout(hideGh,ok?4000:9000);
 }
 
 function loadImg(file){
