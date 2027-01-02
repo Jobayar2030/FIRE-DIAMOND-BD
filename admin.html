@@ -453,7 +453,9 @@ async function api(path,body){
   var opt={method:body===undefined?'GET':'POST',headers:{}};
   if(state.token)opt.headers['Authorization']='Bearer '+state.token;
   if(body!==undefined){opt.headers['Content-Type']='application/json';opt.body=JSON.stringify(body)}
-  var r=await fetch(path,opt);
+  var r;
+  try{r=await fetch(path,opt)}
+  catch(e){throw new Error('সার্ভারে যোগাযোগ হয়নি — net check করে আবার চেষ্টা করুন (server ঘুম থেকে উঠতে সময় লাগতে পারে)')}
   var j={};try{j=await r.json()}catch(e){}
   if(r.status===401&&state.token){logout(true);throw new Error('Session expired, please log in again')}
   if(!r.ok)throw new Error(j.error||'Something went wrong ('+r.status+')');
@@ -905,7 +907,9 @@ function notifyGh(){
   var st=state.cfg.storage||{},g=$('#gh');
   clearTimeout(ghT);
   var ok=st.mode==='github'&&st.ok,bad=st.mode==='github'&&!st.ok,msg;
-  if(ok)msg='All changes are being saved to GitHub <b>('+esc(st.repo)+' • '+esc(st.branch)+')</b>';
+  if(st.mode==='blob'&&st.error){bad=true;msg='⚠️ Data save হচ্ছে না: '+esc(st.error)+' — ছবি/change restart-এ হারিয়ে যেতে পারে।'}
+  else if(st.mode==='blob'){ok=true;msg='সব change আর ছবি data-save-এ সুরক্ষিতভাবে সেভ হচ্ছে ✅';}
+  else if(ok)msg='All changes are being saved to GitHub <b>('+esc(st.repo)+' • '+esc(st.branch)+')</b>';
   else if(bad)msg='GitHub is not connected: '+esc(st.error||'Unknown error')+'<br><button type="button" class="rt">Try again</button>';
   else msg='GitHub is not linked. Add <b>FFX-G</b> (GitHub token) in the Render environment to save all changes to GitHub. For now changes are saved on the server and may be lost on restart or deploy.';
   g.className=ok?'ok':(bad?'bad':'warn');
@@ -930,26 +934,35 @@ function loadImg(file){
     i.src=u;
   });
 }
-async function prepImage(file,maxDim,square,forceJpg){
-  // আপলোডের নিয়ম: শুধু PNG / JPG / WEBP, আর সেভের পর ফাইল ৩MB-র ছোট হতে হবে
-  if(file.size>15*1024*1024)throw new Error('ছবিটা অনেক বড় (১৫MB-র বেশি) — ছোট ছবি দিন');
-  if(file.type&&!/^image\/(png|jpeg|webp)$/.test(file.type))throw new Error('শুধু PNG, JPG বা WEBP ছবি দেওয়া যাবে');
+async function prepImage(file,maxDim,square,forceJpg,keepPng,target){
+  // ছবি browser-এই ছোট করে পাঠানো হয়। আগে ৩MB পর্যন্ত যেত — অনেক ছবি
+  // বসালে server-এর data-save (blob) বড় হয়ে নীরবে fail হতো আর
+  // restart-এ ছবি হারিয়ে যেত। এখন প্রতিটা ছবি target-এর (default
+  // ৩৫০KB) নিচে নামিয়ে আনা হয়, দেখতে প্রায় একই থাকে।
+  if(file.size>40*1024*1024)throw new Error('ছবিটা অনেক বড় (৪০MB-র বেশি) — ছোট ছবি দিন');
+  if(file.type&&file.type.indexOf('image/')!==0)throw new Error('শুধু ছবি দেওয়া যাবে (PNG, JPG বা WEBP)');
   var img=await loadImg(file);
-  function enc(dim,q,jpg){
+  target=target||350000;
+  function enc(dim,q,png){
     var sw=img.naturalWidth,sh=img.naturalHeight,sx=0,sy=0;
     if(square){var s=Math.min(sw,sh);sx=(sw-s)/2;sy=(sh-s)/2;sw=sh=s}
     var sc=Math.min(1,dim/Math.max(sw,sh));
     var w=Math.max(1,Math.round(sw*sc)),h=Math.max(1,Math.round(sh*sc));
     var c=document.createElement('canvas');c.width=w;c.height=h;
     var x=c.getContext('2d');
-    var png=file.type==='image/png'&&!forceJpg&&!jpg;
     if(!png){x.fillStyle='#fff';x.fillRect(0,0,w,h)}
     x.drawImage(img,sx,sy,sw,sh,0,0,w,h);
     return c.toDataURL(png?'image/png':'image/jpeg',q);
   }
   function bytes(u){return Math.floor((u.length-(u.indexOf(',')+1))*3/4)}
-  var out=enc(maxDim,0.9,false);
-  if(bytes(out)>2800000)out=enc(Math.round(maxDim*0.7),0.75,true); // বড় PNG হলে ছোট করে JPEG-এ নাও
+  var png=!!keepPng&&!forceJpg;
+  var steps=[[maxDim,0.85],[maxDim,0.72],[Math.round(maxDim*0.8),0.68],[Math.round(maxDim*0.65),0.6],[Math.round(maxDim*0.5),0.55]];
+  var out=null;
+  for(var i=0;i<steps.length;i++){
+    out=enc(steps[i][0],steps[i][1],png);
+    if(bytes(out)<=target)break;
+    if(png&&i===1)png=false; // PNG বেশি বড় হলে JPEG-এ নাও (logo ছাড়া)
+  }
   if(bytes(out)>3000000)throw new Error('ছবিটা অনেক বড় — ছোট বা হালকা ছবি দিন');
   return out;
 }
@@ -986,7 +999,7 @@ function imageCard(o){
   async function pick(f){
     if(!f)return;
     try{
-      pending=await prepImage(f,o.maxDim,o.square);
+      pending=await prepImage(f,o.maxDim,o.square,false,o.keepPng,o.target);
       im.style.display='';var ph2=$('.ph',card);if(ph2)ph2.style.display='none';
       im.src=pending;tag.textContent='আপলোড হচ্ছে…';saveBtn.disabled=true;
       await doSave(); // ছবি বাছলেই সঙ্গে সঙ্গে সেভ হবে — আলাদা করে Save চাপতে হবে না
@@ -1002,7 +1015,8 @@ function imageCard(o){
     saveBtn.disabled=true;var old=saveBtn.innerHTML;saveBtn.innerHTML='<span class="spin"></span>';
     try{
       state.cfg=await api('/api/admin/upload',{kind:o.key,dataUrl:pending});
-      toast('সেভ হয়েছে — ওয়েবসাইটে ছবি বদলে গেছে','ok');
+      if(state.cfg.storage&&state.cfg.storage.error)toast('ছবি বসেছে, কিন্তু data-save হচ্ছে না: '+state.cfg.storage.error,'bad');
+      else toast('সেভ হয়েছে — ওয়েবসাইটে ছবি বদলে গেছে','ok');
       if(o.after)o.after();
     }catch(e){toast(e.message,'bad');saveBtn.innerHTML=old;saveBtn.disabled=false;tag.textContent='সেভ হয়নি — আবার সেভ করুন';return false}
     saveBtn.innerHTML=old;showCurrent();return true;
@@ -1104,7 +1118,7 @@ function closeSheet(){var o=$('#sheet');if(o)o.remove();document.body.style.over
 function editLogo(){
   openSheet('Edit logo',function(b){
     b.appendChild(imageCard({
-      key:'logo',title:'Website logo',round:false,maxDim:512,square:false,
+      key:'logo',title:'Website logo',round:false,maxDim:512,square:false,keepPng:true,target:400000,
       desc:'Changing this updates both the logo at the top of the main website and the browser icon (favicon).',
       hint:'PNG / JPG / WEBP, সর্বোচ্চ ৩MB — ছবি দিলেই সঙ্গে সঙ্গে সেভ হবে',
       after:function(){drawSite()}
@@ -1115,7 +1129,7 @@ function editLogo(){
 function editBotLogo(){
   openSheet('Bot logo',function(b){
     b.appendChild(imageCard({
-      key:'botLogo',title:'Bot logo',round:true,maxDim:256,square:true,placeholder:'🔥',
+      key:'botLogo',title:'Bot logo',round:true,maxDim:256,square:true,keepPng:true,target:200000,placeholder:'🔥',
       desc:'Support bot-এর গোল বাটনে এই ছবিটা দেখাবে (chat header-এও)। ছবি না দিলে আগের 🔥 icon-ই থাকবে। Default চাপলে আবার 🔥 ফিরে আসবে। Square ছবি সবচেয়ে ভালো দেখায়।',
       hint:'PNG / JPG / WEBP, সর্বোচ্চ ৩MB — ছবি দিলেই সঙ্গে সঙ্গে সেভ হবে',
       after:function(){drawSite()}
@@ -1176,9 +1190,11 @@ async function pickBanner(inp,mk,b){
   if(!f)return;
   b.classList.add('busy');
   try{
-    var d=await prepImage(f,1400,false,true);
+    var d=await prepImage(f,1400,false,true,false,500000);
     state.cfg=await api('/api/admin/banner',mk(d));
-    drawSite();toast('সেভ হয়েছে — ওয়েবসাইট আপডেট হয়েছে','ok');
+    drawSite();
+    if(state.cfg.storage&&state.cfg.storage.error)toast('Banner বসেছে, কিন্তু data-save হচ্ছে না: '+state.cfg.storage.error,'bad');
+    else toast('সেভ হয়েছে — ওয়েবসাইট আপডেট হয়েছে','ok');
   }catch(e){toast(e.message,'bad')}
   drawBannerList(b);
 }

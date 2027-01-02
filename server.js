@@ -1869,16 +1869,21 @@ let blobBlocked = false;    // decrypt/manifest সমস্যা: কখনো
 let blobTimer = null, blobPushing = false, blobDirty = false, blobChunkPaths = [];
 function blobKey() { return crypto.scryptSync(blobKeyMaterial, 'fire-diamond-data-v1', 32); }
 function blobEncrypt(plain) {
+  // gzip আগে: uploads base64 আকারে থাকে, gzip-এ blob ~25% ছোট হয় —
+  // ছবি বেশি বসালে 15MB cap-এ আটকে নীরবে save fail হওয়া কমে।
+  const gz = zlib.gzipSync(Buffer.from(plain, 'utf8'), { level: 9 });
   const iv = crypto.randomBytes(12);
   const c = crypto.createCipheriv('aes-256-gcm', blobKey(), iv);
-  const data = Buffer.concat([c.update(plain, 'utf8'), c.final()]);
-  return JSON.stringify({ v: 1, iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), data: data.toString('base64') });
+  const data = Buffer.concat([c.update(gz), c.final()]);
+  return JSON.stringify({ v: 2, iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), data: data.toString('base64') });
 }
 function blobDecrypt(text) {
   const o = JSON.parse(text);
   const d = crypto.createDecipheriv('aes-256-gcm', blobKey(), Buffer.from(o.iv, 'base64'));
   d.setAuthTag(Buffer.from(o.tag, 'base64'));
-  return Buffer.concat([d.update(Buffer.from(o.data, 'base64')), d.final()]).toString('utf8');
+  const raw = Buffer.concat([d.update(Buffer.from(o.data, 'base64')), d.final()]);
+  if (raw.length > 2 && raw[0] === 0x1f && raw[1] === 0x8b) return zlib.gunzipSync(raw).toString('utf8');
+  return raw.toString('utf8'); // পুরনো v1 blob (gzip ছাড়া)
 }
 async function blobApi(method, apiPath, form) {
   const r = await fetch(FIRE_DATA_API + apiPath, {
@@ -1907,37 +1912,66 @@ function blobSnapshot() {
     sms: { claims: smsClaims, sms: smsInbox }, fftSync: fftSync, uploads: uploads
   });
 }
+let blobRetryTimer = null, blobRetryDelay = 30000;
 async function pushBlob() {
   if (!USE_BLOB || !blobReady || blobBlocked) return;
   if (blobPushing) { blobDirty = true; return; }
   blobPushing = true;
   try {
     const enc = blobEncrypt(blobSnapshot());
-    if (enc.length > 15 * 1024 * 1024) throw new Error('Data অনেক বড়, blob save হয়নি');
+    if (enc.length > 32 * 1024 * 1024) throw new Error('Data অনেক বড়, blob save হয়নি');
     const chunks = [];
     for (let i = 0; i < enc.length; i += 40000) chunks.push(enc.slice(i, i + 40000));
-    const paths = [];
-    for (let i = 0; i < chunks.length; i++) {
-      const content = JSON.stringify([{ tag: 'p', children: [chunks[i]] }]);
-      if (blobChunkPaths[i]) {
-        await blobApi('POST', '/editPage/' + encodeURIComponent(blobChunkPaths[i]),
-          { access_token: blobToken, title: 'FIRE Data', content: content, return_content: 'false' });
-        paths.push(blobChunkPaths[i]);
-      } else {
-        const res = await blobApi('POST', '/createPage',
-          { access_token: blobToken, title: 'FIRE Data', content: content, return_content: 'false' });
-        paths.push(res.path);
+    const paths = new Array(chunks.length);
+    // Chunk গুলা parallel (একসাথে 6টা) + প্রতিটায় 3 বার retry — আগে একটা
+    // একটা করে যেত, ছবি বেশি হলে শত শত call-এর একটা fail হলেই পুরো
+    // save নীরবে বাতিল হয়ে যেত, restart-এ ছবি হারিয়ে যেত।
+    let nextIdx = 0;
+    const worker = async function () {
+      while (nextIdx < chunks.length) {
+        const i = nextIdx++;
+        const content = JSON.stringify([{ tag: 'p', children: [chunks[i]] }]);
+        let lastErr = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            if (blobChunkPaths[i]) {
+              await blobApi('POST', '/editPage/' + encodeURIComponent(blobChunkPaths[i]),
+                { access_token: blobToken, title: 'FIRE Data', content: content, return_content: 'false' });
+              paths[i] = blobChunkPaths[i];
+            } else {
+              const res = await blobApi('POST', '/createPage',
+                { access_token: blobToken, title: 'FIRE Data', content: content, return_content: 'false' });
+              paths[i] = res.path;
+            }
+            lastErr = null; break;
+          } catch (e) {
+            lastErr = e;
+            if (attempt < 2) await new Promise(function (r) { setTimeout(r, 1500 * (attempt + 1)); });
+          }
+        }
+        if (lastErr) throw lastErr;
       }
-    }
+    };
+    await Promise.all([worker(), worker(), worker(), worker(), worker(), worker()]);
     const manifest = JSON.stringify({ v: 1, app: 'fire-diamond', chunks: paths,
       sha: crypto.createHash('sha256').update(enc).digest('hex'), at: new Date().toISOString() });
     await blobApi('POST', '/editPage/' + encodeURIComponent(blobManifestPath),
       { access_token: blobToken, title: 'FIRE Data', content: JSON.stringify([{ tag: 'p', children: [manifest] }]), return_content: 'false' });
     blobChunkPaths = paths;
     storage.ok = true; storage.error = null; storage.lastPush = new Date().toISOString();
+    blobRetryDelay = 30000;
+    if (blobRetryTimer) { clearTimeout(blobRetryTimer); blobRetryTimer = null; }
   } catch (e) {
+    storage.ok = false;
     storage.error = 'Data save হয়নি: ' + (e.message || e);
     console.error('[data-save]', storage.error);
+    // নিজে থেকে আবার চেষ্টা — আগে পরের change পর্যন্ত অপেক্ষা করত, তার
+    // আগেই restart হলে ছবি/data হারিয়ে যেত।
+    if (!blobRetryTimer) {
+      blobRetryTimer = setTimeout(function () { blobRetryTimer = null; pushBlob(); }, blobRetryDelay);
+      if (blobRetryTimer.unref) blobRetryTimer.unref();
+      blobRetryDelay = Math.min(blobRetryDelay * 2, 300000);
+    }
   }
   blobPushing = false;
   if (blobDirty) { blobDirty = false; scheduleBlobPush(); }
@@ -3461,7 +3495,7 @@ async function handleApi(req, res, pathname) {
       const body = await readJson(req, Math.ceil(MAX_UPLOAD_BYTES * 1.4) + 1024);
       if (IMG_KEYS.indexOf(body.kind) === -1) return sendJson(res, 400, { error: 'ভুল ধরন' });
       const kind = IMAGES[body.kind];
-      const m = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(body.dataUrl || ''));
+      const m = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(body.dataUrl || ''));
       if (!m) return sendJson(res, 400, { error: 'শুধু PNG, JPG বা WEBP ছবি দিন' });
       const buf = Buffer.from(m[2], 'base64');
       if (buf.length > MAX_UPLOAD_BYTES) return sendJson(res, 413, { error: 'ছবি ৩MB এর বেশি বড়' });
@@ -3489,7 +3523,7 @@ async function handleApi(req, res, pathname) {
       const add = [], del = [];
       const idx = Number(body.index);
       const readImg = function () {
-        const m = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(body.dataUrl || ''));
+        const m = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(body.dataUrl || ''));
         if (!m) throw new Error('শুধু PNG, JPG বা WEBP ছবি দিন');
         const buf = Buffer.from(m[2], 'base64');
         if (buf.length > MAX_UPLOAD_BYTES) throw new Error('ছবি ৩MB এর বেশি বড়');
