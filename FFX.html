@@ -6339,6 +6339,8 @@ window.__submitOrder=function(viewId,productKey,sel,buy,toastFn){
 #fireBot .fb-m.bot{background:#fff;border:1px solid #dbeafe;align-self:flex-start;border-bottom-left-radius:5px}
 #fireBot .fb-m.me{background:linear-gradient(135deg,#009dff,#006fe6);color:#fff;align-self:flex-end;border-bottom-right-radius:5px}
 #fireBot .fb-m a{color:#006fe6;font-weight:800}
+#fireBot .fb-actions{display:flex;gap:7px;flex-wrap:wrap;align-self:flex-start;max-width:92%}
+#fireBot .fb-actions button{border:0;background:linear-gradient(135deg,#ff6a00,#e10600);color:#fff;border-radius:999px;padding:9px 14px;font-weight:800;font-size:13px;cursor:pointer;box-shadow:0 8px 18px -8px rgba(225,6,0,.7)}
 #fireBot .fb-quick{display:flex;gap:7px;flex-wrap:wrap;padding:9px 11px;background:#fff;border-top:1px solid #e2e8f0}
 #fireBot .fb-quick button{border:1.5px solid #bae6fd;background:#eff7ff;color:#075985;border-radius:999px;padding:7px 11px;font-weight:700;font-size:12.5px;cursor:pointer}
 #fireBot .fb-in{display:flex;gap:8px;padding:10px;background:#fff;border-top:1px solid #e2e8f0}
@@ -6459,28 +6461,271 @@ window.__submitOrder=function(viewId,productKey,sel,buy,toastFn){
     });
   }
   var MAIN=['💎 দাম জানতে চাই','🛒 অর্ডার কিভাবে করবো?','💳 পেমেন্ট সমস্যা','📦 অর্ডার পাইনি','🔐 লগইন সমস্যা','👤 Admin-কে জানান'];
-  function products(){
+  // === SMART BOT ENGINE START ===
+  // Free rule-based smart matching (no external AI API): understands
+  // Bengali, Banglish and English, tolerates spelling mistakes, answers
+  // from live product/price data (window.__BOT.products, injected by the
+  // server from Admin config) and gives the customer a direct action
+  // button for whatever they asked for.
+  var BN_DIGITS={'০':'0','১':'1','২':'2','৩':'3','৪':'4','৫':'5','৬':'6','৭':'7','৮':'8','৯':'9'};
+  function norm(s){
+    s=String(s||'').toLowerCase();
+    s=s.replace(/[০-৯]/g,function(c){return BN_DIGITS[c]});
+    s=s.replace(/[’'`]/g,'').replace(/[-_/\\.,!?।:;()[\]{}"“”*#+@]/g,' ');
+    return s.replace(/\s+/g,' ').trim();
+  }
+  function tokens(s){return norm(s).split(' ').filter(Boolean)}
+  function lev(a,b){
+    if(Math.abs(a.length-b.length)>2)return 9;
+    var m=[];for(var i=0;i<=b.length;i++)m[i]=[i];
+    for(var j=0;j<=a.length;j++)m[0][j]=j;
+    for(i=1;i<=b.length;i++)for(j=1;j<=a.length;j++)
+      m[i][j]=Math.min(m[i-1][j]+1,m[i][j-1]+1,m[i-1][j-1]+(a[j-1]===b[i-1]?0:1));
+    return m[b.length][a.length];
+  }
+  function tokenHit(tok,word){
+    if(!tok||!word)return false;
+    if(tok===word)return true;
+    if(word.length>=5&&tok.length>=5&&(tok.indexOf(word)===0||word.indexOf(tok)===0))return true;
+    if(word.length>=4&&lev(tok,word)<=(word.length>=8?2:1))return true;
+    // Vowel-dropped Banglish spelling: wikly ~ weekly, dmnd ~ diamond.
+    var sk=function(s){return s.replace(/[aeiou]/g,'')};
+    if(tok.length>=4&&word.length>=4&&sk(tok).length>=3&&sk(tok)===sk(word))return true;
+    return false;
+  }
+  // Score how well a keyword/phrase list matches the question.
+  function scoreKeys(q,qt,keys){
+    var s=0,used={};
+    keys.forEach(function(k){
+      var nk=norm(k); if(!nk)return;
+      if(nk.indexOf(' ')>-1){ if(q.indexOf(nk)>-1)s+=6; return; }
+      // Each question word counts once, so near-duplicate aliases
+      // (diamond/daimond/dimond) cannot inflate one product's score.
+      for(var i=0;i<qt.length;i++){ if(!used[i]&&tokenHit(qt[i],nk)){ used[i]=1; s+=nk.length>=5?3:2; break; } }
+    });
+    return s;
+  }
+  var ALIASES={
+    'ff-likes':['ff likes','likes','like','লাইক','লাইকস','profile like'],
+    'uid-topup':['uid topup','uid','diamond','diamonds','ডায়মন্ড','ডায়মন্ড','daimond','dimond','free fire diamond','ff diamond','টপআপ','topup','top up'],
+    'weekly-monthly':['weekly monthly','weekly','monthly','উইকলি','মান্থলি','সাপ্তাহিক','মাসিক','membership','মেম্বারশিপ'],
+    'weekly-lite':['weekly lite','lite','উইকলি লাইট','লাইট'],
+    'level-up-pass':['level up','levelup','লেভেল আপ','level pass'],
+    'indonesia-server':['indonesia','indo','ইন্দোনেশিয়া','ইন্দো'],
+    'unipin':['unipin','ইউনিপিন','voucher','ভাউচার'],
+    'e-football':['e football','efootball','football','ই ফুটবল','ফুটবল','pes','coins'],
+    'tiktok-coin':['tiktok coin','tiktok coins','টিকটক কয়েন','কয়েন'],
+    'imo-diamonds':['imo','ইমো'],
+    'pubg-mobile':['pubg','পাবজি','uc','pubg uc'],
+    'call-of-duty':['call of duty','cod','কল অফ ডিউটি','cp'],
+    'fc-mobile':['fc mobile','fc','fifa','ফিফা'],
+    'delta-force':['delta force','delta','ডেল্টা'],
+    'mobile-legends':['mobile legends','mlbb','legends','মোবাইল লেজেন্ডস'],
+    'roblox':['roblox','robux','রোবলক্স','রোবাক্স'],
+    'garena-shells':['garena','shells','shell','গ্যারেনা','শেল'],
+    'youtube-premium':['youtube premium','youtube','ইউটিউব','yt premium'],
+    'canva-pro':['canva','ক্যানভা'],
+    'chatgpt-plus':['chatgpt','chat gpt','চ্যাটজিপিটি','gpt'],
+    'tiktok-followers':['tiktok followers','tiktok follower','টিকটক ফলোয়ার','ফলোয়ার'],
+    'tiktok-likes':['tiktok likes','tiktok like','টিকটক লাইক'],
+    'facebook-followers':['facebook followers','facebook follower','fb followers','ফেসবুক ফলোয়ার'],
+    'facebook-likes':['facebook likes','facebook like','fb likes','ফেসবুক লাইক']
+  };
+  function catalogue(){
+    if(B.products&&B.products.length)return B.products;
+    // Fallback for local preview without server injection: read the DOM.
     var out=[];
     document.querySelectorAll('.card[data-open]').forEach(function(c){
-      var nm=(c.querySelector('p')||{}).textContent||''; if(nm)out.push({name:nm.trim(),hash:c.getAttribute('data-open')});
+      var nm=((c.querySelector('p')||{}).textContent||'').trim(); if(!nm)return;
+      out.push({name:nm,hash:c.getAttribute('data-open'),packages:[]});
     });
     return out;
   }
-  function packagesFor(hash){
-    var view=null;
-    document.querySelectorAll('main.wrap').forEach(function(m){
-      if(m.querySelector('.pk-grid') && !view){
-        var h=(m.querySelector('h1')||{}).textContent||'';
-        if(h.toLowerCase().replace(/[^a-z]/g,'').indexOf(hash.replace(/[^a-z]/g,'').slice(0,6))>-1)view=m;
+  function findProduct(q,qt){
+    var best=null,bestScore=0;
+    catalogue().forEach(function(p){
+      var s=scoreKeys(q,qt,[p.name].concat(ALIASES[p.hash]||[]));
+      // A bare number + diamond means UID topup packages.
+      if(p.hash==='uid-topup'&&/\d+\s*(diamond|ডায়মন্ড|ডায়মন্ড)/.test(q))s+=6;
+      if(s>bestScore){bestScore=s;best=p;}
+    });
+    return bestScore>=3?best:null;
+  }
+  function findPackage(p,q){
+    if(!p||!p.packages)return null;
+    var nums=q.match(/\d+/g)||[];
+    var best=null;
+    p.packages.forEach(function(pk){
+      var label=norm((pk.label||'')+' '+(pk.name||''));
+      nums.forEach(function(n){ if(new RegExp('(^| )'+n+'( |$)').test(label))best=pk; });
+      if(/weekly/.test(q)&&/^weekly$/.test(norm(pk.name||'')))best=pk;
+      if(/monthly/.test(q)&&/^monthly$/.test(norm(pk.name||'')))best=pk;
+    });
+    return best;
+  }
+  function tk(n){return '৳'+Number(n).toLocaleString('en-IN')}
+  function pkgLines(p,limit){
+    return (p.packages||[]).slice(0,limit||12).map(function(pk){
+      return '• '+(pk.label||pk.name)+' — '+tk(pk.price);
+    }).join('\n');
+  }
+  function cheapest(list){
+    var best=null;
+    list.forEach(function(p){(p.packages||[]).forEach(function(pk){
+      if(!best||Number(pk.price)<Number(best.pk.price))best={p:p,pk:pk};
+    })});
+    return best;
+  }
+  var ACT={
+    product:function(p,label){return {label:label||('🛒 '+p.name+' অর্ডার করুন'),hash:'#'+p.hash}},
+    addMoney:{label:'💳 Add Money করুন',hash:'#bfdbfe-money'},
+    orders:{label:'📦 আমার অর্ডার দেখুন',hash:'#my-orders'},
+    account:{label:'👤 আমার Account',hash:'#account'},
+    login:{label:'🔐 লগইন করুন',hash:'#login'},
+    contact:{label:'✉️ Contact Us',hash:'#contact-us'},
+    home:{label:'🏠 হোমপেজ',hash:'#'},
+    report:{label:'👤 Admin-কে জানান',act:'report'},
+    telegram:function(){
+      var a=document.querySelector?document.querySelector('a[data-link="telegram-channel"]'):null;
+      var href=a&&a.getAttribute('href');
+      if(href&&href!=='#')return {label:'✈️ Telegram-এ মেসেজ দিন',url:href};
+      if(B.telegram)return {label:'✈️ Telegram: '+B.telegram,url:'https://t.me/'+String(B.telegram).replace(/^@/,'')};
+      return null;
+    }
+  };
+  function acts(){return Array.prototype.slice.call(arguments).filter(Boolean)}
+  var lastProduct=null;
+  var INTENTS=[
+    {id:'greeting',keys:['assalamu','alaikum','আসসালামু','সালাম','হাই','হ্যালো','hello','hi','hey','namaskar','নমস্কার','কেমন আছো','কেমন আছেন','kemon acho']},
+    {id:'thanks',keys:['dhonnobad','ধন্যবাদ','thanks','thank you','thank','shukriya','শুকরিয়া','অনেক ভালো']},
+    {id:'bye',keys:['বাই','bye','আল্লাহ হাফেজ','allah hafez','goodbye','খোদা হাফেজ']},
+    {id:'who',keys:['tumi ke','tumi','তুমি কে','আপনি কে','who are you','তোমার নাম','your name','কি করতে পারো','কী করতে পারো','help','হেল্প','সাহায্য','menu','মেনু']},
+    {id:'cheapest',keys:['সস্তা','সবচেয়ে কম','সবচেয়ে কম','কম দাম','cheapest','cheap','best','সেরা','ভালো প্যাকেজ','best package','value','লাভজনক']},
+    {id:'offer',keys:['offer','অফার','discount','ডিসকাউন্ট','ছাড়','ছাড়','promo','প্রোমো','coupon','কুপন','free','ফ্রি']},
+    {id:'price',keys:['দাম','price','কত টাকা','কত করে','rate','রেট','dam','koto taka','koto kore','cost','খরচ','মূল্য']},
+    {id:'productList',keys:['কি কি আছে','কী কী আছে','সব প্রোডাক্ট','প্রোডাক্ট আছে','কি কি','সবগুলা','product list','list','কি পাওয়া যায়','কী পাওয়া যায়','available','আছে কিনা','আছে কি','পাওয়া যাবে','sell করেন','বিক্রি']},
+    {id:'orderHow',keys:['অর্ডার কিভাবে','অর্ডার কীভাবে','কিভাবে কিনবো','কীভাবে কিনবো','কিনতে চাই','order kivabe','kivabe kinbo','how to order','how to buy','কিভাবে করবো','কেমনে কিনমু','কিনমু','কিনবো','buy','order korbo','অর্ডার করবো','নিতে চাই','nite chai']},
+    {id:'paymentHow',keys:['পেমেন্ট কিভাবে','পেমেন্ট কীভাবে','টাকা কিভাবে দিবো','টাকা কীভাবে দেবো','add money','টাকা যোগ','ব্যালেন্স যোগ','balance add','কিভাবে পেমেন্ট','payment kivabe','taka kivabe','bkash','বিকাশ','nagad','নগদ','rocket','রকেট','upay','উপায়','send money','সেন্ড মানি','taka add','টাকা অ্যাড','add korbo','টাকা ঢুকাবো']},
+    {id:'paymentProblem',keys:['taka kete','ase nai','ashe nai','টাকা কেটে','টাকা আসে নাই','টাকা আসেনি','যোগ হয় নাই','যোগ হয়নি','ব্যালেন্স আসে','payment hoyni','taka ase nai','taka ashe nai','failed','ফেল','pending','পেন্ডিং','কেটে গেছে','কেটে নিছে','সমস্যা','problem','হইতেছে না','হচ্ছে না','আটকে']},
+    {id:'orderStatus',keys:['অর্ডার পাইনি','অর্ডার পাই নাই','পাইনি','পাই নাই','ডেলিভারি','delivery','আসেনি','আসে নাই','processing','প্রসেসিং','দেরি','কতক্ষণ','কখন পাবো','order status','অর্ডার কোথায়','diamond ase nai','ডায়মন্ড আসে নাই','পাইছি না','পাইনি কেন','complete হয় নাই','complete hoyni']},
+    {id:'uidHelp',keys:['uid কোথায়','uid কোথায়','uid কিভাবে','uid কীভাবে','player id','প্লেয়ার আইডি','আইডি কোথায়','id kothay','uid ber','আইডি বের']},
+    {id:'wrongUid',keys:['ভুল uid','wrong uid','ভুল আইডি','uid ভুল','ভুল নম্বর','wrong number','ভুল দিছি','ভুল দিয়েছি','vul uid','vul disi']},
+    {id:'login',keys:['লগইন','login','পাসওয়ার্ড','password','gmail','গুগল','google','ঢুকতে পারছি না','sign in','সাইন ইন','account khulbo','অ্যাকাউন্ট খুলবো','register','রেজিস্টার']},
+    {id:'balance',keys:['ব্যালেন্স কত','balance koto','আমার ব্যালেন্স','wallet balance','ওয়ালেটে কত','টাকা কত আছে','balance check']},
+    {id:'refund',keys:['refund','রিফান্ড','টাকা ফেরত','টাকা ফিরত','taka ferot','money back','ফেরত পাবো']},
+    {id:'trust',keys:['asol','biswas','protarona','আসল কিনা','বিশ্বস্ত','trust','trusted','scam','স্ক্যাম','প্রতারণা','ভুয়া','ভুয়া','real naki','সত্যি কিনা','ঠকবো','নিরাপদ']},
+    {id:'contact',keys:['admin','অ্যাডমিন','contact','যোগাযোগ','telegram','টেলিগ্রাম','whatsapp','হোয়াটসঅ্যাপ','phone','ফোন','নম্বর দাও','number dao','email','ইমেইল','কথা বলতে চাই','মেসেজ দিবো']}
+  ];
+  function customFaq(q,qt){
+    if(!B.faq)return null;
+    var lines=String(B.faq).split(/\r?\n/),best=null,bestScore=0;
+    lines.forEach(function(line){
+      var parts=line.split(/\s*(?:\||=>)\s*/);
+      if(parts.length<2)return;
+      var keys=parts[0].split(/[,،]/).map(function(x){return x.trim()}).filter(Boolean);
+      var s=scoreKeys(q,qt,keys);
+      if(s>bestScore){bestScore=s;best=parts.slice(1).join(' | ').trim();}
+    });
+    return bestScore>=3?best:null;
+  }
+  function answerIntent(id,q,prod){
+    var hours=B.hours||'সকাল ৮টা থেকে রাত ১২টা';
+    switch(id){
+      case 'greeting':return {text:'ওয়ালাইকুম আসসালাম! 😊 আমি '+name+'। যেটা চান বলুন — দাম, অর্ডার, Add Money বা যেকোনো সমস্যা, আমি সরাসরি সেই জায়গায় পৌঁছে দেবো।',actions:acts(ACT.home)};
+      case 'thanks':return {text:'আপনাকেও ধন্যবাদ! 😊 আর কিছু লাগলে বলুন।',actions:[]};
+      case 'bye':return {text:'আল্লাহ হাফেজ! 😊 আবার দরকার হলে আসবেন।',actions:[]};
+      case 'who':return {text:'আমি '+name+' 🔥 এই সাইটের সাপোর্ট বট। আমি যা পারি:\n• প্রোডাক্টের live দাম বলতে\n• অর্ডার/Add Money-র সরাসরি button দিতে\n• পেমেন্ট/ডেলিভারি সমস্যার সমাধান বলতে\n• সমস্যা Admin-এর কাছে পাঠাতে\nযেটা চান লিখুন, যেমন: "weekly দাম কত" বা "115 diamond নিতে চাই"।',actions:acts(ACT.home,ACT.addMoney)};
+      case 'cheapest':{
+        var list=prod?[prod]:catalogue(), c=cheapest(list);
+        if(!c)return null;
+        var extra='';
+        var uid=catalogue().filter(function(p){return p.hash==='uid-topup'})[0];
+        if(!prod&&uid&&uid.packages){
+          var bestVal=null;
+          uid.packages.forEach(function(pk){
+            var m=norm(pk.name||pk.label).match(/(\d+)\s*diamond/);
+            if(m&&Number(pk.price)>0){var v=Number(m[1])/Number(pk.price);if(!bestVal||v>bestVal.v)bestVal={pk:pk,v:v};}
+          });
+          if(bestVal)extra='\n💎 ডায়মন্ডে সবচেয়ে লাভজনক: '+bestVal.pk.label+' — '+tk(bestVal.pk.price)+' (টাকাপ্রতি সবচেয়ে বেশি ডায়মন্ড)।';
+        }
+        return {text:'🏆 সবচেয়ে সস্তা প্যাকেজ: '+c.p.name+'-এর '+(c.pk.label||c.pk.name)+' — মাত্র '+tk(c.pk.price)+'।'+extra,actions:acts(ACT.product(c.p),prod?null:ACT.product(uid,'💎 Diamond প্যাকেজ দেখুন'))};
       }
-    });
-    var grid=view?view.querySelector('.pk-grid'):null, out=[];
-    if(grid)grid.querySelectorAll('.pk').forEach(function(p){
-      out.push((p.getAttribute('data-name')||'')+' — ৳'+(p.getAttribute('data-price')||''));
-    });
-    return out;
+      case 'offer':return {text:'এই মুহূর্তে আলাদা কোনো discount code/offer চলছে না — প্রোডাক্ট পেজে যে দাম আছে, সেটাই আসল দাম। তবে সবচেয়ে সস্তা প্যাকেজটা আমি দেখিয়ে দিতে পারি।',actions:acts(ACT.home)};
+      case 'price':{
+        if(prod){
+          var pk=findPackage(prod,q);
+          if(pk)return {text:'💎 '+prod.name+' — '+(pk.label||pk.name)+': '+tk(pk.price)+'।\nঅর্ডার করতে নিচের button চাপুন, প্যাকেজ বেছে UID দিয়ে পেমেন্ট করুন।',actions:acts(ACT.product(prod),ACT.addMoney)};
+          return {text:'💎 '+prod.name+'-এর live দাম:\n'+(pkgLines(prod)||'প্রোডাক্ট পেজে সব প্যাকেজের দাম দেখুন।'),actions:acts(ACT.product(prod),ACT.addMoney)};
+        }
+        return {text:'কোন প্রোডাক্টের দাম জানতে চান? নাম লিখুন — যেমন "weekly দাম", "115 diamond কত", "pubg uc দাম"।\nআমাদের প্রোডাক্ট: '+catalogue().map(function(p){return p.name}).slice(0,14).join(', ')+' ইত্যাদি।',actions:acts(ACT.home)};
+      }
+      case 'productList':{
+        if(prod)return {text:'হ্যাঁ, '+prod.name+' আছে ✅\n'+(pkgLines(prod,6)||''),actions:acts(ACT.product(prod))};
+        return {text:'আমাদের সব প্রোডাক্ট:\n'+catalogue().map(function(p){return '• '+p.name}).join('\n')+'\nযেটা চান নাম লিখুন, সরাসরি নিয়ে যাবো।',actions:acts(ACT.home)};
+      }
+      case 'orderHow':{
+        var target=prod;
+        return {text:'🛒 অর্ডার করা সহজ:\n১) প্রোডাক্টে চাপ দিন\n২) প্যাকেজ বেছে নিন\n৩) সঠিক UID/নম্বর দিন (দুবার মিলিয়ে নিন)\n৪) Wallet Pay বা Instant Pay দিয়ে পেমেন্ট করুন\n৫) My Orders-এ স্ট্যাটাস দেখুন\n⚠️ পাসওয়ার্ড/OTP কখনো কাউকে দেবেন না।',
+          actions:target?acts(ACT.product(target),ACT.orders):acts(ACT.home,ACT.orders)};
+      }
+      case 'paymentHow':return {text:'💳 টাকা যোগ করা (Add Money):\n১) নিচের Add Money button চাপুন\n২) পরিমাণ লিখুন\n৩) দেখানো bKash/Nagad নম্বরে Send Money করুন\n৪) যে নম্বর থেকে পাঠিয়েছেন আর TrxID বসান\nটাকা মিললেই wallet-এ অটো যোগ হয়ে যাবে। অর্ডারের সময় Instant Pay দিয়েও সরাসরি পেমেন্ট করা যায়।',actions:acts(ACT.addMoney,ACT.account)};
+      case 'paymentProblem':return {text:'💳 পেমেন্টে সমস্যা হলে:\n১) টাকা কেটে গেলে আবার পেমেন্ট করবেন না — ৫–১০ মিনিট অপেক্ষা করুন, ব্যালেন্স অটো যোগ হয়।\n২) Account পেজে ব্যালেন্স চেক করুন, পেজ রিফ্রেশ করুন।\n৩) Add Money-তে সঠিক নম্বর থেকে পাঠিয়েছেন আর TrxID ঠিক বসিয়েছেন কিনা দেখুন।\n৪) ৩০ মিনিটেও যোগ না হলে নিচে Admin-কে জানান (Transaction IDসহ)।',actions:acts(ACT.account,ACT.report,ACT.telegram())};
+      case 'orderStatus':return {text:'📦 অর্ডারের অবস্থা:\n১) নিচের My Orders button-এ আপনার সব অর্ডারের স্ট্যাটাস দেখুন।\n২) UID টপআপ সাধারণত কয়েক মিনিটে হয়, ম্যানুয়াল আইটেমে কিছুটা সময় লাগতে পারে।\n৩) গেমে ঢুকে আবার চেক করুন (মেইল/ইনবক্সসহ)।\n৪) ১ ঘণ্টার বেশি Processing থাকলে Admin-কে জানান।',actions:acts(ACT.orders,ACT.report,ACT.telegram())};
+      case 'uidHelp':return {text:'🆔 Free Fire UID পাবেন যেভাবে:\n১) গেম খুলুন, উপরে বামদিকে আপনার প্রোফাইলের ছবি/নামে চাপ দিন।\n২) নামের নিচে লেখা নম্বরটাই আপনার UID।\n৩) অর্ডারের সময় ওই নম্বরটা বসান — নাম চেক করে মিলিয়ে নিন।',actions:acts(prod?ACT.product(prod):ACT.home)};
+      case 'wrongUid':return {text:'⚠️ ভুল UID দিলে:\n১) অর্ডার Complete হওয়ার আগেই সঙ্গে সঙ্গে Admin-কে জানান, সঠিক UID লিখে পাঠান।\n২) Complete হয়ে গেলে ডায়মন্ড ফেরত আনা যায় না — তাই অর্ডারের আগে UID দুবার মিলিয়ে নিন।',actions:acts(ACT.report,ACT.telegram(),ACT.orders)};
+      case 'login':return {text:'🔐 লগইন:\n১) নিচের button-এ গিয়ে "Continue with Google" চাপুন, সঠিক Gmail বেছে নিন।\n২) Username/password দিয়েও লগইন করা যায় — বড়-ছোট হাতের অক্ষর ঠিকমতো দিন।\n৩) ব্রাউজারের কুকি চালু রাখুন। একবার লগইন হলে অনেকদিন থাকবে।\nতবু না হলে Admin-কে জানান।',actions:acts(ACT.login,ACT.report)};
+      case 'balance':return {text:'👛 আপনার wallet ব্যালেন্স Account পেজে দেখা যাবে।',actions:acts(ACT.account,ACT.addMoney),balanceCheck:true};
+      case 'refund':return {text:'↩️ Refund নীতি:\n১) অর্ডার Reject হলে Wallet Pay-এর টাকা wallet-এ ফেরত যায়।\n২) Add Money-র টাকা wallet-এ যোগ না হলে Transaction IDসহ Admin-কে জানান, যাচাই করে যোগ/ফেরত দেওয়া হবে।\n৩) Complete অর্ডার বা ভুল UID-তে যাওয়া ডায়মন্ড ফেরত হয় না।',actions:acts(ACT.account,ACT.report,ACT.telegram())};
+      case 'trust':return {text:'আমরা কখনো আপনার পাসওয়ার্ড/OTP চাই না — কেউ চাইলে দেবেন না। নিশ্চিন্ত হতে প্রথমে ছোট একটা অর্ডার করে দেখুন, ডেলিভারি পেলে বড় অর্ডার করুন। সমস্যা হলে সাপোর্ট সময়ে ('+hours+') Admin-কে জানালে ব্যবস্থা নেওয়া হয়।',actions:acts(ACT.home,ACT.telegram(),ACT.contact)};
+      case 'contact':{
+        var lines=['✉️ যোগাযোগ:','সাপোর্ট সময়: '+hours];
+        if(B.telegram)lines.push('Telegram: '+B.telegram);
+        if(B.phone&&!/X/.test(B.phone))lines.push('WhatsApp/Phone: '+B.phone);
+        if(B.email)lines.push('Email: '+B.email);
+        lines.push('জরুরি সমস্যায় অর্ডারের স্ক্রিনশট ও Transaction ID পাঠান।');
+        return {text:lines.join('\n'),actions:acts(ACT.telegram(),ACT.contact,ACT.report)};
+      }
+    }
+    return null;
   }
-  function has(t,words){return words.some(function(w){return t.indexOf(w)>-1})}
+  function solve(raw){
+    var q=norm(raw), qt=tokens(raw);
+    if(!q)return null;
+    var prod=findProduct(q,qt);
+    if(!prod&&lastProduct&&/(^| )(eta|ita|this|এটা|ওইটা|সেটা)( |$)/.test(q))prod=lastProduct;
+    if(prod)lastProduct=prod;
+    var faq=customFaq(q,qt);
+    if(faq)return {text:faq,actions:prod?acts(ACT.product(prod)):[]};
+    var scored=INTENTS.map(function(it){return {id:it.id,s:scoreKeys(q,qt,it.keys)}})
+      .filter(function(x){return x.s>=3}).sort(function(a,b){return b.s-a.s});
+    // "weekly nite chai" / just a product name: give price + order button.
+    if(prod&&(!scored.length||scored[0].id==='orderHow'||scored[0].id==='price')){
+      var pk=findPackage(prod,q);
+      if(pk)return {text:'💎 '+prod.name+' — '+(pk.label||pk.name)+': '+tk(pk.price)+'।\nনিচের button চাপলেই অর্ডারের পেজে যাবেন — প্যাকেজ বেছে UID দিয়ে পেমেন্ট করুন।',actions:acts(ACT.product(prod),ACT.addMoney)};
+      if(!scored.length)return {text:'💎 '+prod.name+' আছে ✅ live দাম:\n'+(pkgLines(prod)||'প্রোডাক্ট পেজে দাম দেখুন।')+'\nযেটা নিতে চান, নিচের button চাপুন।',actions:acts(ACT.product(prod),ACT.addMoney)};
+    }
+    if(!scored.length)return null;
+    // Answer up to two different questions in one message.
+    var picked=[scored[0]];
+    for(var i=1;i<scored.length&&picked.length<2;i++){
+      var id=scored[i].id;
+      if(id==='greeting'||id==='thanks'||id==='bye')continue;
+      if(picked[0].id==='paymentProblem'&&id==='paymentHow')continue;
+      if(picked[0].id==='orderStatus'&&id==='orderHow')continue;
+      if(scored[i].s>=4)picked.push(scored[i]);
+    }
+    var parts=[],allActions=[],balanceCheck=false;
+    picked.forEach(function(x){
+      var a=answerIntent(x.id,q,prod);
+      if(a){parts.push(a.text);(a.actions||[]).forEach(function(ac){
+        if(!allActions.some(function(y){return y.label===ac.label}))allActions.push(ac);
+      });if(a.balanceCheck)balanceCheck=true;}
+    });
+    if(!parts.length)return null;
+    return {text:parts.join('\n\n'),actions:allActions.slice(0,4),balanceCheck:balanceCheck};
+  }
+  window.__FireBot={solve:solve};
+  // === SMART BOT ENGINE END ===
   function report(problem,category){
     add('ঠিক আছে, Admin-কে জানিয়ে দিচ্ছি…');
     fetch('/api/support-report',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -6490,41 +6735,19 @@ window.__submitOrder=function(viewId,productKey,sel,buy,toastFn){
       else add('দুঃখিত, রিপোর্ট পাঠানো যায়নি। Telegram-এ স্ক্রিনশটসহ মেসেজ দিন প্লিজ।');
     }).catch(function(){add('নেট সমস্যায় রিপোর্ট পাঠানো যায়নি। Telegram-এ স্ক্রিনশটসহ মেসেজ দিন প্লিজ।')});
   }
-  function solve(t){
-    if(has(t,['পেমেন্ট','payment','টাকা কেটে','বিকাশ','নগদ','bkash','nagad','failed','ফেল','add money','ব্যালেন্স যোগ','balance'])){
-      return '💳 পেমেন্ট সমস্যার সমাধান:\n১) টাকা কেটে গেলে আবার পেমেন্ট করবেন না — ৫–১০ মিনিট অপেক্ষা করুন, ব্যালেন্স অটো যোগ হয়।\n২) Account পেজে গিয়ে ব্যালেন্স চেক করুন, পেজ রিফ্রেশ করুন।\n৩) Add Money-তে সঠিক নম্বর থেকে পাঠিয়েছেন কিনা দেখুন।\n৪) ৩০ মিনিটেও যোগ না হলে নিচের "Admin-কে জানান" চাপুন বা Telegram-এ Transaction ID + স্ক্রিনশট পাঠান।';
-    }
-    if(has(t,['লগইন','login','পাসওয়ার্ড','password','gmail','গুগল','google','ঢুকতে পারছি না'])){
-      return '🔐 লগইন সমস্যার সমাধান:\n১) "Continue with Google" চাপুন আর সঠিক Gmail বেছে নিন।\n২) ব্রাউজারের কুকি চালু আছে কিনা দেখুন, অন্য ব্রাউজারে চেষ্টা করুন।\n৩) Username/password লগইনে বড়-ছোট হাতের অক্ষর ঠিকমতো দিন।\n৪) লগইন একবার হলে ৩০ দিন থাকবে। তবু না হলে "Admin-কে জানান" চাপুন।';
-    }
-    if(has(t,['পাইনি','পাই নাই','ডেলিভারি','delivery','আসেনি','আসে নাই','processing','দেরি','কতক্ষণ','কখন পাবো'])){
-      return '📦 ডেলিভারি না পেলে:\n১) Account → My Orders-এ অর্ডারের স্ট্যাটাস দেখুন।\n২) UID টপআপ সাধারণত কয়েক মিনিটে, ম্যানুয়াল আইটেমে কিছুটা সময় লাগতে পারে।\n৩) গেমে ঢুকে আবার চেক করুন (মেইল/ইনবক্সসহ)।\n৪) ১ ঘণ্টার বেশি Processing থাকলে "Admin-কে জানান" চাপুন বা Telegram-এ অর্ডার স্ক্রিনশট পাঠান।';
-    }
-    if(has(t,['ভুল uid','wrong uid','ভুল আইডি','uid ভুল','ভুল নম্বর','wrong number'])){
-      return '⚠️ ভুল UID/নম্বর দিলে:\n১) অর্ডার Complete হওয়ার আগেই সঙ্গে সঙ্গে Telegram-এ সঠিক UID পাঠান।\n২) Complete হয়ে গেলে ডায়মন্ড ফেরত আনা যায় না, তাই অর্ডারের আগে UID দুবার মিলিয়ে নিন।\n৩) এখনই "Admin-কে জানান" চেপে সঠিক UID লিখে পাঠান।';
-    }
-    if(has(t,['ওয়ালেট','wallet','ব্যালেন্স কত','টাকা ফেরত','refund','রিফান্ড'])){
-      return '👛 ওয়ালেট:\n১) ব্যালেন্স দেখতে Account পেজে যান।\n২) টাকা যোগ করতে Add Money → পরিমাণ → দেখানো নম্বরে Send Money করে TrxID দিন, SMS মিললেই অটো যোগ হবে।\n৩) অর্ডার Reject হলে Wallet Pay-এর টাকা ওয়ালেটে ফেরত যায়।\n৪) ব্যালেন্স মিল না হলে Transaction ID সহ "Admin-কে জানান" চাপুন।';
-    }
-    if(has(t,['অর্ডার কিভাবে','কিভাবে কিনবো','কিনতে চাই','order','কিভাবে করবো'])){
-      return '🛒 অর্ডার করার নিয়ম:\n১) পছন্দের প্রোডাক্টে চাপ দিন।\n২) প্যাকেজ বেছে নিন।\n৩) সঠিক UID / নম্বর দিন (দুবার মিলিয়ে নিন)।\n৪) Wallet Pay বা Instant Pay দিয়ে পেমেন্ট করুন।\n৫) My Orders-এ স্ট্যাটাস দেখুন। পাসওয়ার্ড/OTP কখনো কাউকে দেবেন না।';
-    }
-    if(has(t,['দাম','price','কত টাকা','কত করে','rate','রেট'])){
-      var ps=products(), found=null;
-      ps.forEach(function(p){ if(t.indexOf(p.name.toLowerCase().split(' ')[0])>-1) found=p; });
-      if(found){
-        var pk=packagesFor(found.hash);
-        return '💎 '+found.name+'-এর দাম:\n'+(pk.length?pk.slice(0,12).join('\n'):'প্রোডাক্ট পেজে সব প্যাকেজের দাম দেখুন।')+'\nঅর্ডার করতে হোমপেজ থেকে '+found.name+'-এ চাপ দিন।';
-      }
-      return '💎 কোন প্রোডাক্টের দাম জানতে চান? নাম লিখুন — যেমন: "weekly দাম", "115 diamond দাম", "tiktok followers দাম"।\nআমাদের প্রোডাক্ট: '+products().map(function(p){return p.name}).slice(0,14).join(', ')+' ইত্যাদি।';
-    }
-    if(has(t,['সালাম','হাই','হ্যালো','hi','hello','আসসালামু'])){
-      return 'ওয়ালাইকুম আসসালাম! 😊 আমি '+name+'। দাম, অর্ডার, পেমেন্ট বা যেকোনো সমস্যা বলুন, সাহায্য করছি।';
-    }
-    if(has(t,['ধন্যবাদ','thanks','thank'])){
-      return 'আপনাকেও ধন্যবাদ! 😊 আর কিছু লাগলে বলুন।';
-    }
-    return null;
+  function addActions(actions){
+    if(!actions||!actions.length)return;
+    var wrap=document.createElement('div');wrap.className='fb-actions';
+    actions.forEach(function(ac){
+      var b=document.createElement('button');b.type='button';b.textContent=ac.label;
+      b.onclick=function(){
+        if(ac.act==='report'){ask('👤 Admin-কে জানান');return;}
+        if(ac.url){window.open(ac.url,'_blank','noopener');return;}
+        if(ac.hash!=null){box.classList.remove('open');location.hash=ac.hash.replace(/^#/,'');window.scrollTo(0,0);}
+      };
+      wrap.appendChild(b);
+    });
+    msgs.appendChild(wrap);msgs.scrollTop=msgs.scrollHeight;
   }
   function ask(q){
     add(q,'me');
@@ -6537,10 +6760,19 @@ window.__submitOrder=function(viewId,productKey,sel,buy,toastFn){
       add('আপনার সমস্যাটা লিখে পাঠান (অর্ডার নম্বর/Transaction ID থাকলে সেটাও লিখুন)। আমি Admin-কে জানিয়ে দেবো।');
       inp.focus();return;
     }
-    var a=solve(q.toLowerCase());
-    if(a){add(a);chips(MAIN);}
-    else{
-      add('দুঃখিত, এটা আমি ঠিক বুঝতে পারিনি 😔\nদাম/অর্ডার/পেমেন্ট/লগইন/ডেলিভারি নিয়ে জিজ্ঞেস করুন, অথবা "Admin-কে জানান" চাপলে আমি আপনার সমস্যা Admin-এর কাছে পাঠিয়ে দেবো।');
+    var a=solve(q);
+    if(a){
+      var el=add(a.text);addActions(a.actions);chips(MAIN);
+      if(a.balanceCheck){
+        fetch('/api/me',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){
+          if(j&&j.user)el.textContent='👛 আপনার wallet ব্যালেন্স: '+tk(j.user.balance||0)+'।\nটাকা যোগ করতে Add Money button চাপুন।';
+          else el.textContent='আগে লগইন করুন, তারপর Account পেজে wallet ব্যালেন্স দেখতে পাবেন।';
+          msgs.scrollTop=msgs.scrollHeight;
+        }).catch(function(){});
+      }
+    }else{
+      add('দুঃখিত, এটা আমি ঠিক বুঝতে পারিনি 😔\nএকটু অন্যভাবে লিখুন — যেমন: "weekly দাম কত", "টাকা যোগ করবো", "অর্ডার পাইনি"। অথবা নিচে Admin-কে জানান, আমি পাঠিয়ে দেবো।');
+      addActions([ACT.report,ACT.telegram(),ACT.home].filter(Boolean));
       chips(MAIN);
     }
   }

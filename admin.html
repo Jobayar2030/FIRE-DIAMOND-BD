@@ -1177,6 +1177,7 @@ function drawSite(){
        '<div class="ed s-help"><span class="s-ic">'+svgi('tg',1)+'</span><span><b>Email</b><small>'+esc(tv('contactEmail'))+'</small></span>'+pen('Edit email','t:contactEmail')+'</div>'+
        '<div class="ed s-nt"><b>Support bot:</b><p>'+esc(tv('botName'))+' — '+esc(tv('botWelcome'))+'</p>'+pen('Edit bot name','t:botName')+'</div>'+
        '<div class="ed"><span class="s-q"><b>Bot welcome message</b></span>'+pen('Edit bot welcome','t:botWelcome')+'</div>'+
+       '<div class="ed s-nt"><b>Bot-কে নিজের উত্তর শেখান:</b><p>প্রতি লাইনে লিখুন — শব্দ, শব্দ | উত্তর<br>যেমন: ডেলিভারি সময়, কতক্ষণ | সাধারণত ৫ মিনিটে ডেলিভারি হয়।</p>'+pen('Edit bot Q&A','t:botFaq')+'</div>'+
        '<div class="ed"><span class="s-q">'+(I.botLogo&&I.botLogo.src?'<img src="'+esc(I.botLogo.src)+'" alt="" style="width:28px;height:28px;border-radius:50%;object-fit:cover;flex-shrink:0">':'<span class="s-ic">🔥</span>')+'<b>Bot logo</b><small style="color:var(--mu)">'+(I.botLogo&&I.botLogo.custom?'Custom logo':'Default 🔥')+'</small></span>'+pen('Edit bot logo','botlogo')+'</div>'+
        '<div class="ed s-copy">© '+esc(tv('siteName'))+'. All rights reserved.'+pen('Edit website name','t:siteName')+'</div>'+
      '</div>'+

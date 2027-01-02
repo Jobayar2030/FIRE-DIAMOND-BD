@@ -186,7 +186,10 @@ const TEXTS = [
   { id: 'contactTelegram', label: 'Footer Telegram username', def: '@firediamondbd', max: 40 },
   { id: 'contactEmail', label: 'Footer email', def: 'support@firediamondbd.com', max: 80 },
   { id: 'botName', label: 'Support bot name', def: 'Fire Bot', max: 40 },
-  { id: 'botWelcome', label: 'Support bot welcome message', def: 'আসসালামু আলাইকুম! আমি Fire Bot 🔥 দাম, অর্ডার, পেমেন্ট বা ডেলিভারি নিয়ে যেকোনো প্রশ্ন করুন।', max: 300, multi: true }
+  { id: 'botWelcome', label: 'Support bot welcome message', def: 'আসসালামু আলাইকুম! আমি Fire Bot 🔥 দাম, অর্ডার, পেমেন্ট বা ডেলিভারি নিয়ে যেকোনো প্রশ্ন করুন।', max: 300, multi: true },
+  // Admin-taught bot Q&A, one per line: "শব্দ, আরেক শব্দ | উত্তর"
+  // e.g. "ডেলিভারি সময়, কতক্ষণ লাগবে | সাধারণত ৫ মিনিটে ডেলিভারি হয়।"
+  { id: 'botFaq', label: 'Support bot নিজের প্রশ্ন-উত্তর (প্রতি লাইনে: শব্দ, শব্দ | উত্তর)', def: '', max: 6000, multi: true }
 ];
 
 function emptyCfg() { return { logo: null, ffBanner: null, banners: null, quick: null, images: null, prod: null, texts: null, paymentMethods: null }; }
@@ -2898,7 +2901,7 @@ function applyTexts(html, inj) {
     html = html.replace(/(<p id="popText">)[\s\S]*?(<\/p>)/, function (m, a, b) { return a + esc(T.pop).split(/\r?\n/).join('<br>') + b; });
   }
   TEXTS.forEach(function (t) {
-    if (!T[t.id] || t.id === 'siteName' || t.id === 'pop' || t.id === 'playUrl' || t.id === 'sec2' || t.id === 'botName' || t.id === 'botWelcome') return;
+    if (!T[t.id] || t.id === 'siteName' || t.id === 'pop' || t.id === 'playUrl' || t.id === 'sec2' || t.id === 'botName' || t.id === 'botWelcome' || t.id === 'botFaq') return;
     const w = t.wrap || ['>', '<'];
     html = html.split(w[0] + t.def + w[1]).join(w[0] + esc(T[t.id]) + w[1]);
   });
@@ -2907,7 +2910,25 @@ function applyTexts(html, inj) {
   if (T.contactEmail) html = html.split('mailto:support@firediamondbd.com').join('mailto:' + esc(T.contactEmail));
   if (T.contactPhone && /^\+?[0-9\- ]{6,}$/.test(T.contactPhone)) html = html.replace('<a href="#" aria-label="WhatsApp / Phone">', '<a href="https://wa.me/' + T.contactPhone.replace(/[^0-9]/g, '').replace(/^0/, '880') + '" target="_blank" rel="noopener noreferrer" aria-label="WhatsApp / Phone">');
   const botLogoFile = imgGet(config, 'botLogo');
-  inj.push('window.__BOT = ' + JSON.stringify({ name: T.botName || 'Fire Bot', welcome: T.botWelcome || '', logo: (botLogoFile && fs.existsSync(path.join(UPLOAD_DIR, botLogoFile))) ? '/uploads/' + botLogoFile : '' }).replace(/</g, '\\u003c') + ';');
+  // Live catalogue for the support bot: Admin-edited names/packages win,
+  // hidden products are excluded, so bot prices always match the site.
+  const botDefs = getDefaults(), botProd = config.prod || {};
+  const botProducts = PRODUCTS.filter(function (p) { return !(botProd[p.key] && botProd[p.key].hidden); }).map(function (p) {
+    const c = botProd[p.key] || {}, d = botDefs[p.key] || {};
+    return {
+      name: c.name || d.name || p.hash, hash: p.hash,
+      packages: (c.packages || d.packages || []).map(function (pk) {
+        return { label: pk.label || pk.name || '', name: pk.name || pk.label || '', price: Number(pk.price) || 0 };
+      })
+    };
+  });
+  inj.push('window.__BOT = ' + JSON.stringify({
+    name: T.botName || 'Fire Bot', welcome: T.botWelcome || '',
+    logo: (botLogoFile && fs.existsSync(path.join(UPLOAD_DIR, botLogoFile))) ? '/uploads/' + botLogoFile : '',
+    faq: T.botFaq || '', products: botProducts,
+    hours: T.hours || 'সকাল ৮টা থেকে রাত ১২টা',
+    telegram: T.contactTelegram || '@firediamondbd', phone: T.contactPhone || '', email: T.contactEmail || 'support@firediamondbd.com'
+  }).replace(/</g, '\\u003c') + ';');
   if (T.playUrl) html = html.replace('<a class="play" href="#">', '<a class="play" href="' + esc(T.playUrl) + '" target="_blank" rel="noopener noreferrer">');
   return html;
 }
